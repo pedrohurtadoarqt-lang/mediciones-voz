@@ -750,7 +750,7 @@
     const sb = $('#startbar'); if (sb) { sb.hidden = !!S.session || !vozVista(); const bt = $('#btnStartTxt'); if (bt) bt.textContent = S.ended ? 'Seguir midiendo' : 'Empezar a medir'; const bg = $('#btnGrabar'); if (bg) bg.lastChild.textContent = S.obra && S.obra.visita && S.obra.visita.procesada ? 'Corregir con una nota de audio' : 'Grabar nota de la visita'; }
     $('#btnHands').setAttribute('aria-pressed', S.settings.hands);
     $('#dock').classList.toggle('min', !!S.settings.dockMin);
-    const bd = $('#btnDock'); if (bd) { bd.setAttribute('aria-pressed', !!S.settings.dockMin); bd.setAttribute('aria-label', S.settings.dockMin ? 'Mostrar conversación' : 'Ocultar conversación'); bd.querySelector('.t').textContent = S.settings.dockMin ? 'Mostrar' : 'Ocultar'; }
+    const bd = $('#btnDock'); if (bd) { bd.setAttribute('aria-pressed', !!S.settings.dockMin); bd.setAttribute('aria-label', S.settings.dockMin ? 'Mostrar el panel de conversación' : 'Ocultar el panel para revisar las mediciones'); bd.querySelector('.t').textContent = S.settings.dockMin ? 'Mostrar panel' : 'Ocultar'; }
     $('#btnKeyboard').setAttribute('aria-pressed', S.typing);
     $('#typebar').hidden = !S.typing;
   }
@@ -1698,7 +1698,7 @@
       btn('#btnMic', '<b>Micrófono</b>: cuando se mueven las ondas, la app te está escuchando. Púlsalo si quieres hablar tú primero o si se ha cerrado.', 'big') +
       btn('[data-a="stop"]', '<b>Parar</b>: corta la voz de la app y deja de escuchar. Úsalo para hacer una pausa.', 'stop') +
       btn('#btnKeyboard', '<b>Teclado</b>: escribe en lugar de hablar (útil si hay mucho ruido). Escribe lo mismo que dirías.') +
-      btn('#btnDock', '<b>Ocultar / mostrar conversación</b>: deja más espacio para ver las mediciones. Púlsalo otra vez para recuperarla.') +
+      btn('#btnDock', '<b>Ocultar / mostrar el panel</b>: para revisar las mediciones, pulsa «Ocultar» y el panel de abajo se queda en una franja fina con el micrófono. Pulsa «Mostrar panel» para recuperarlo.') +
       btn('#btnHands', '<b>Manos libres</b> (el icono de ondas, a la derecha del micrófono): encendido, en color, el micrófono se vuelve a abrir solo cada vez que la app termina de hablar. Apagado, tienes que pulsar el micrófono para contestar. Viene encendido.', 'on') +
       '<div class="mrow"><span class="mi">' + chip('Sí') + '</span><div><b>Botones de respuesta</b>: aparecen debajo de cada pregunta. Si no quieres hablar, pulsa la respuesta.</div></div>' +
       '<div class="mrow"><span class="mi">' + chip('↩ Atrás') + '</span><div><b>Atrás</b>: deshace lo último que has dicho. Úsalo si te has equivocado.</div></div>' +
