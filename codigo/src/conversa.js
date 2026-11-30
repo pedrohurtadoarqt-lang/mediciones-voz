@@ -187,6 +187,7 @@
       g.cLibre = false; g.cFin = false; g.cPaso = null; g.fin = true;
       // Sin las comprobaciones pensadas para una sola frase (recorridos, alturas…): la IA ya ha leído todo el texto
       this.textoN = norm(transcripcion || ''); this.textoOrig = ''; this.nums = [];
+      this.textoLargo = true; // la visita entera, no una respuesta corta
       let nz = 0, nt = 0;
       (out.zonas || []).slice(0, 60).forEach((zr) => { try { this.aplicarZona(zr); nz++; } catch (e) { /* zona mal formada */ } });
       (out.trabajos || []).slice(0, 120).forEach((tr) => {
@@ -198,7 +199,7 @@
       });
       if (ok(out.contenedores)) { g.contenedores = Math.round(out.contenedores); g.contenedoresOk = true; }
       if (ok(out.seguridad_pct) && out.seguridad_pct < 20) g.sysPct = out.seguridad_pct;
-      this.textoN = '';
+      this.textoN = ''; this.textoLargo = false;
       g.cFoco = (this.toma.zonas[0] || {}).id;
       this.regenerar();
       const zs = this.toma.zonas.filter((z) => z.ambito === 'interior').length;
@@ -217,13 +218,22 @@
       let a = this.agenda();
       if (a.campo === 'fin') {
         this.faltan();
-        const f = (this._faltan || []).find((x) => !(x.z.skip && x.z.skip['med:' + preguntaDe(x)]));
-        if (f) a = { campo: 'med', z: f.z, preg: preguntaDe(f) };
+        const f = (this._faltan || []).find((x) => (x.z ? !(x.z.skip && x.z.skip['med:' + preguntaDe(x)]) : !(g.skipMed || {})[x.preg]));
+        if (f) a = { campo: 'med', z: f.z, preg: preguntaDe(f), mt: !!(f.w && f.w.regla === 'preguntar') };
         else return this.terminar(pre);
       }
       const k = a.campo + '|' + (a.z ? a.z.id : '');
       const repe = g.cPaso && g.cPaso.k === k && !avanza;
       g.cFails = repe ? (g.cFails || 0) + 1 : 0;
+      // Nunca atascarse: la misma pregunta tres veces seguidas (aunque se hayan anotado otras cosas) se deja pendiente
+      const qk = k + '|' + (a.preg || '');
+      g.cMismo = g.cPaso && g.cPaso.qk === qk && a.z !== undefined && (a.campo === 'med' || !avanza) ? (g.cMismo || 0) + 1 : 0;
+      if (g.cMismo >= 3) {
+        if (a.z) a.z.skip = Object.assign({}, a.z.skip, { [a.campo === 'med' ? 'med:' + a.preg : a.campo]: true });
+        else if (a.preg) g.skipMed = Object.assign({}, g.skipMed, { [a.preg]: true });
+        g.cPaso = null; g.cMismo = 0; this.save();
+        return this.siguiente((pre ? pre + ' ' : '') + 'Esto lo dejo pendiente para que lo completes a mano y seguimos.');
+      }
       let q = this.textoPaso(a);
       const chips = this.chipsPaso(a);
       if (repe && g.cFails >= 1 && a.z) {
@@ -235,7 +245,7 @@
           return this.siguiente((pre ? pre + ' ' : '') + 'Lo dejo pendiente y seguimos.');
         }
       }
-      g.cPaso = { k, campo: a.campo, zid: a.z ? a.z.id : '', texto: q, preg: a.preg || '' };
+      g.cPaso = { k, qk, campo: a.campo, zid: a.z ? a.z.id : '', texto: q, preg: a.preg || '', mt: !!a.mt };
       if (a.z) { g.cZona = a.z.id; g.cFoco = a.z.id; }
       this.save();
       const t = (pre ? pre + ' ' : '') + q;
@@ -254,9 +264,11 @@
     atajo(text, n) {
       const g = this.g, P = g.cPaso, z = P && P.zid ? this.toma.zonas.find((x) => x.id === P.zid) : null;
       const corta = n.split(' ').length <= 6;
-      const NEG = /^(no|ninguna|ninguno|nada|no hay|no tiene|no lleva|sin huecos|ni puertas ni ventanas|nada mas|ninguna mas)\b/;
+      // Negativa completa («no», «no hay», «ninguna»): «no lo estás poniendo bien» NO es una negativa
+      const NEG = /^(no|ninguna|ninguno|nada|no hay|no tiene|no lleva|sin huecos|ni puertas ni ventanas|nada mas|ninguna mas|no hay ninguna|no hay ninguno|no hay nada|no tiene ninguna|no tiene ninguno)$/;
       if (/^(saltar|salta|siguiente|pasa|no lo se|no se|luego te lo digo|despues)$/.test(n) && P) {
         if (z) z.skip = Object.assign({}, z.skip, { [P.campo === 'med' ? 'med:' + P.preg : P.campo]: true });
+        else if (P.preg) g.skipMed = Object.assign({}, g.skipMed, { [P.preg]: true });
         g.cPaso = null; this.save(); return this.siguiente('Vale, lo dejo pendiente.');
       }
       if (/^(genera|generar|general|terminar|termina|terminamos|ya esta|eso es todo|saca las mediciones|vamos a sacar|acabamos|finaliza)\b|genera(r)? (las )?mediciones/.test(n) && n.split(' ').length <= 8) {
@@ -269,7 +281,7 @@
         this.g.cTipo = 'vivienda'; g.cPaso = { k: 'nueva', campo: 'nueva', texto: '¿Por qué estancia empezamos?' }; this.save();
         return this.ask('Perfecto, una vivienda. ¿Por qué estancia empezamos?', this.chipsPaso({ campo: 'inicio' }));
       }
-      if (!P || !corta) return false;
+      if (!P || (!corta && !(P.campo === 'med' && medidasDichas(text)))) return false;
       const nums = (G.numeros ? G.numeros(text) : []);
       if (z && (P.campo === 'altura' || P.campo === 'prof') && nums.length === 1 && !/[a-z]{4,}/.test(n.replace(/\b(metros?|de|alto|altura|son|es|tiene|pues|unos|unas|y|medio|con|centimetros|profundidad)\b/g, '').replace(/\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien)\b/g, ''))) {
         this.snapshot();
@@ -291,6 +303,24 @@
         if (/pantalla/.test(n)) { this.io.trabajos && this.io.trabajos(true); return this.siguiente('Te los dejo en pantalla para que los marques.'); }
         return this.siguiente('');
       }
+      if (!z && P.campo === 'med' && P.preg && NEG.test(n)) { // «¿Dónde va el tabique…?» — «no hay»
+        this.snapshot(); this.faltan(); const f = (this._faltan || []).find((x) => x.donde && x.preg === P.preg);
+        if (f) { const s = G.seleccion(this.obra)[f.w.id]; if (s) { s.on = false; delete s.donde; } }
+        g.skipMed = Object.assign({}, g.skipMed, { [P.preg]: true }); this.regenerar(); return this.siguiente('Vale, no hay.', { avanza: true });
+      }
+      if (z && P.campo === 'med' && !NEG.test(n)) {
+        this.faltan();
+        const f = (this._faltan || []).find((x) => x.z === z && x.w && x.w.regla === 'preguntar' && (x.preg === P.preg || preguntaDe(x) === P.preg));
+        const v = f ? medidasDichas(text) : null;
+        if (f && v) {
+          const u = f.w.u, L = { com: '', uds: 1, l: null, a: null, h: null };
+          if (u === 'm2') { if (v.length < 2) return this.ask('Me falta una medida. Dime el largo y el alto, por ejemplo «3,20 por 2,50».', [{ label: 'Saltar', value: 'saltar' }]); L.l = v[0]; L.h = v[1]; }
+          else if (u === 'm3') { if (v.length < 3) return this.ask('Dime largo, alto y espesor, por ejemplo «3 por 2,50 por 0,15».', [{ label: 'Saltar', value: 'saltar' }]); L.l = v[0]; L.h = v[1]; L.a = v[2]; }
+          else if (u === 'ud') L.uds = v[0]; else L.l = v[0];
+          this.snapshot(); g.resp = g.resp || {}; g.resp[f.w.id + '|' + z.id] = [L]; this.regenerar();
+          return this.siguiente('Anotado en ' + art(z.nombre) + ': ' + [L.l, L.h, L.a].filter((x) => x != null).map((x) => fmt(x)).join(' por ') + (u === 'ud' ? fmt(L.uds) + ' ' + plural(L.uds, 'unidad', 'unidades') : '') + '.', { avanza: true });
+        }
+      }
       if (z && P.campo === 'med' && NEG.test(n)) {
         this.snapshot(); this.faltan();
         const f = (this._faltan || []).find((x) => x.z === z && (x.preg === P.preg || preguntaDe(x) === P.preg));
@@ -307,7 +337,7 @@
       const g = this.g, P = g.cPaso; if (!P || !P.zid) return;
       const z = this.toma.zonas.find((x) => x.id === P.zid); if (!z) return;
       const n = norm(text || ''), toca = (out.zonas || []).some((x) => x.ref === z.id || norm(x.nombre) === norm(z.nombre));
-      const NEG = /^(no|ninguna|ninguno|nada|no hay|no tiene|no lleva)\b/.test(n);
+      const NEG = /^(no|ninguna|ninguno|nada|no hay|no tiene|no lleva|no hay ninguna|no hay ninguno|no hay nada)$/.test(n);
       if (P.campo === 'huecos' || P.campo === 'ventanas') { if ((out.zonas || []).some((x) => (x.ref === z.id || norm(x.nombre) === norm(z.nombre)) && ((x.huecos || []).length || x.huecos_modo === 'reemplazar')) || NEG) z.huecosOk = true; }
       if (P.campo === 'trabajos') { if ((out.trabajos || []).length || NEG) z.trabajosOk = true; }
       if (P.campo === 'fon' && (toca || (out.trabajos || []).length || NEG)) z.fOk = true;
@@ -392,6 +422,11 @@
       const vistos = new Set();
       lista.forEach((w) => {
         const s = sel[w.id]; if (!s || !s.on || w.ambito === 'obra') return;
+        if (s.donde && !s.zonas.length) {
+          const preg = '¿Dónde va ' + w.label.toLowerCase().replace(/\s*\(.*?\)\s*$/, '') + ' y cuánto mide? Por ejemplo «en el dormitorio 2, 3,70 por 3», o «no hay».';
+          out.push(w.label + ': dónde va y cuánto mide'); this._faltan.push({ z: null, w, falta: 'dónde va', preg, donde: true });
+          return;
+        }
         s.zonas.forEach((id) => {
           const z = zs.find((x) => x.id === id); if (!z) return;
           let falta = null;
@@ -510,12 +545,23 @@
       const z = this.zonaPara(zr), c = [];
       if (zr.borrar) { G.borrarZona(this.obra, z.id); return { z, txt: 'Quito ' + z.nombre.toLowerCase() + '.' }; }
       const amb = z.ambito;
+      // Las medidas de un tabique, un muro o un mueble no son la planta de la estancia
+      const P0 = this.g.cPaso, deTrabajo = !this.textoLargo && ((P0 && P0.mt) || /\b(el|ese|este|un) (tabique|muro|trasdosado)\b[^.]{0,20}\bmide\b/.test(this.textoN || ''));
+      if (deTrabajo) { zr = Object.assign({}, zr, { largo: null, ancho: null, superficie: null, perimetro: null, tramos: [] }); }
       if (amb === 'interior' || amb === 'piscina' || (amb === 'cubierta' && zr.cub_tipo !== 'inclinada' && z.tipo !== 'inclinada')) this.planta(z, zr, c);
       if (amb === 'interior') {
         let h = metros(zr.altura, 15);
         // «la altura son dos veinte»: si la frase habla de altura y trae un solo número, manda ese número
         const nh = (this.nums || []).filter((v) => v > 0.5 && v < 15);
         if (h && !this.textoLargo && /(altura|alto|techo)/.test(this.textoN || '') && nh.length === 1 && !near(h, nh[0])) h = nh[0];
+        // Una altura que no se ha dicho no se inventa («Toma 26» no es una altura de 3 m)
+        if (h && !this.textoLargo && !this.textoRef) {
+          const ns = (this.nums || []).concat(medidasDichas(this.textoOrig || '') || []), cand = ns.concat(ns.map((v) => v / 100));
+          for (let i = 0; i + 1 < ns.length; i++) if (ns[i] < 10 && ns[i + 1] >= 10 && ns[i + 1] < 100) cand.push(ns[i] + ns[i + 1] / 100); // «dos sesenta»
+          if (!cand.some((v) => near(v, h))) h = null;
+        }
+        // Respondiendo a la medida de un trabajo (tabique, muro…), los números son del trabajo, no de la estancia
+        if (h && !this.textoLargo && this.g.cPaso && this.g.cPaso.mt && !/\b(altura|techo|suelo al techo)\b/.test(this.textoN || '')) h = null;
         if (h) { z.altura = h; c.push('altura ' + fmt(h)); }
         // ¿Se descuentan los huecos? Lo dicho en la frase manda sobre lo que entienda la IA
         let desc = zr.descontar === 'no' ? false : zr.descontar === 'si' ? true : null;
@@ -701,7 +747,7 @@
       // Medidas propias del trabajo (no salen de la zona): se guardan como respuesta
       const meds = (tr.medidas || []).filter((m) => ok(m.uds) || ok(m.largo) || ok(m.ancho) || ok(m.alto));
       // Solo en una parte («en una de las paredes»): no se mide con toda la estancia; se piden sus medidas
-      const parcial = !meds.length && PARED_SOLA.test(this.textoN || '') && w.regla !== 'preguntar' && /^(paredes|suelo|techo|rodapie|perimetro)$/.test(w.regla || '');
+      const parcial = !meds.length && !this.textoLargo && w.regla === 'paredes' && PARED_SOLA.test(this.textoN || '') && !(sel[w.id] && sel[w.id].on);
       const base = w;
       if ((meds.length || parcial) && w.regla !== 'preguntar') {
         const id = w.id + '_med';
@@ -740,9 +786,14 @@
       if (!s.on) { s.zonas = []; s.todas = false; } // recién marcado: no hereda las zonas por defecto
       s.on = true;
       if (parcial && !ids.length && g.cZona) ids.push(g.cZona);
+      if (!ids.length && !meds.length && w.regla === 'preguntar' && !w.zonas) {
+        if (!this.textoLargo && g.cZona && zs.some((z) => z.id === g.cZona && z.ambito === w.ambito)) ids.push(g.cZona);
+        else { if (!s.on || s.todas) s.zonas = []; s.on = true; s.todas = false; s.zonas = (s.zonas || []).filter((id) => zs.some((z) => z.id === id)); if (!s.zonas.length) s.donde = true; return { w, zonas: [] }; }
+      }
       if (!ids.length && !meds.length) { s.todas = true; s.zonas = G.zonasDe(this.obra, w).map((z) => z.id); }
       else s.zonas = [...new Set((s.todas ? [] : s.zonas).concat(ids))].filter((id) => zs.some((z) => z.id === id)), s.todas = false;
       if (w.zonas) s.zonas = s.zonas.filter((id) => { const z = zs.find((x) => x.id === id); return !s.todas || w.zonas.test(norm(z.nombre)); });
+      if (s.zonas.length) delete s.donde;
       return { w, medsTxt: typeof medsTxt === 'string' ? medsTxt : '', zonas: s.zonas.map((id) => zs.find((z) => z.id === id)).filter(Boolean) };
     }
     /** Los trabajos marcados «en todas» se extienden a las zonas nuevas. */
@@ -758,7 +809,24 @@
         }
       });
     }
+    /** Reparación de obras afectadas por un fallo anterior: trabajos de suelo o techo convertidos en «¿cuánto mide la pared…?»
+     *  sin respuesta vuelven a medirse con la estancia. */
+    repararMed() {
+      const g = this.g; if (g.repMed === 1 || !(g.extra || []).length) { g.repMed = 1; return; }
+      const sel = G.seleccion(this.obra), resp = g.resp || {};
+      g.extra = g.extra.filter((wm) => {
+        if (!/_med$/.test(wm.id) || !/^¿Cuánto mide la pared donde va/.test(wm.pide || '')) return true;
+        if (Object.keys(resp).some((k) => k.startsWith(wm.id + '|') && (resp[k] || []).length)) return true;
+        const baseId = wm.id.replace(/_med$/, ''), sm = sel[wm.id], sb = sel[baseId];
+        if (sb && sm && sm.on) { sb.on = true; sb.zonas = [...new Set((sb.zonas || []).concat(sm.zonas || []))]; }
+        delete sel[wm.id];
+        Object.keys(resp).forEach((k) => { if (k.startsWith(wm.id + '|')) delete resp[k]; });
+        return false;
+      });
+      g.repMed = 1;
+    }
     regenerar() {
+      this.repararMed();
       this.extender();
       const sel = G.seleccion(this.obra);
       // Si hay demoliciones, siempre hay residuos
@@ -948,6 +1016,21 @@
   const near = (a, b) => Math.abs(a - b) < 0.011;
   /** El trabajo va solo en una parte de la estancia («en una de las paredes», «la pared norte», «un paño»). */
   const PARED_SOLA = /\b(una|esa|sola|unica|otra) (sola )?pared\b|\buna de las paredes\b|\bla pared (norte|sur|este|oeste|del fondo|de enfrente|principal|izquierda|derecha|de la (ventana|puerta|tele|television|cama|entrada))\b|\b(un|ese|el) pano\b|\bsolo (en )?(una|la) pared\b/;
+  /** Medidas dichas como respuesta corta («dos 33 por 2,20», «cuatro, 95 por 3 m», «335», «95 por 3»), en metros.
+   *  null si la frase dice algo más que medidas (entonces la interpreta la IA). */
+  function medidasDichas(text) {
+    const W = { uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10 };
+    let t = norm(text).replace(/\b(\d+) (\d+)(?=\b)/g, (m, a, b) => (b.length === 2 && +a < 20 ? a + ',' + b : m));
+    t = t.replace(/\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)(?:\s*,)?\s+(\d{2})\b/g, (m, a, b) => W[a] + ',' + b); // «dos 33», «cuatro, 95»
+    t = t.replace(/\b(\d{1,2})\s*,\s+(\d{2})\b/g, '$1,$2'); // «4, 95»
+    t = t.replace(/\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\b/g, (w) => String(W[w]));
+    t = t.replace(/\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d+)\s+y\s+medio\b/g, (m, a) => (W[a] || a) + ',5'); // «dos y medio» → 2,5
+    const resto = t.replace(/\b(por|x|de|ancho|alto|altura|largo|metros?|m|cm|centimetros|y|el|la|mide|son|es|tiene|hay|unos|unas|aproximadamente|mas o menos|espesor|grueso|uds?|unidades?)\b/g, '').replace(/[\d.,\s]/g, '').replace(new RegExp('\\b(' + Object.keys(W).join('|') + ')\\b', 'g'), '');
+    if (resto.trim().length > 2) return null;
+    const ns = (G.numeros ? G.numeros(t) : []).filter((x) => x > 0);
+    if (!ns.length || ns.length > 3) return null;
+    return ns.map((x) => (x >= 20 ? round2(x / 100) : x)); // 335 → 3,35 · 95 → 0,95
+  }
   /** La frase corrige algo ya anotado (no es un trabajo nuevo de obra). */
   const CORRIGE = /\b(has puesto|has anotado|esta puesto|esta anotad\w*|estan puest\w*|en las mediciones|en la medicion|duplicad\w*|solo hay que dejar|dejar solo|deja solo|dejar uno|solo (se )?aplica|te (la|lo) has inventado|no es asi|me refiero|de las cuatro paredes)\b/;
   const DEMOLER = /\b(demol\w*|derrib\w*|picar|pica|picado|arrancar|arranca|levantar|levanta|desmontar|desmonta)\b/;
