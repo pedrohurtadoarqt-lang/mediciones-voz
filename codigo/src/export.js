@@ -135,21 +135,27 @@
     return out;
   }
   const xesc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
-  const COLS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+  const COLS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
 
   function buildXLSX(obra) {
     const caps = structure(obra);
     const rows = []; // cada fila: { style, cells: [ {v, t:'s'|'n'|'f', f, s} ] }
     // Estilos: 0 normal, 1 cabecera, 2 número 0.00, 3 partida (negrita), 4 total partida (negrita 0.00), 5 capítulo, 6 deducción 0.00, 7 texto gris (línea)
-    rows.push({ cells: ['Código', 'Capítulo', 'Descripción', 'Uds', 'Largo', 'Ancho', 'Alto', 'Total'].map((v) => ({ v, t: 's', s: 1 })) });
+    // 8 precio a rellenar, 9 importe partida, 10 % a rellenar, 11 importe, 12 importe capítulo, 13 total presupuesto
+    rows.push({ cells: ['Código', 'Capítulo', 'Descripción', 'Uds', 'Largo', 'Ancho', 'Alto', 'Medición', 'Precio unitario', 'Importe'].map((v) => ({ v, t: 's', s: 1 })) });
+    const filasCap = [];
     caps.forEach((c) => {
       const capName = c.codigo + ' ' + c.titulo;
-      rows.push({ cells: [{ v: c.codigo, t: 's', s: 5 }, { v: capName, t: 's', s: 5 }, { v: c.titulo, t: 's', s: 5 }, { e: 1, s: 5 }, { e: 1, s: 5 }, { e: 1, s: 5 }, { e: 1, s: 5 }, { e: 1, s: 5 }] });
+      const capRow = rows.length + 1, filasPart = [];
+      const capCells = [{ v: c.codigo, t: 's', s: 5 }, { v: capName, t: 's', s: 5 }, { v: c.titulo, t: 's', s: 5 }, { e: 1, s: 5 }, { e: 1, s: 5 }, { e: 1, s: 5 }, { e: 1, s: 5 }, { e: 1, s: 5 }, { e: 1, s: 5 }, null];
+      rows.push({ cells: capCells });
+      filasCap.push(capRow);
       c.partidas.forEach((p) => {
         const pRow = rows.length + 1;
         const first = pRow + 1, last = pRow + p.lineas.length;
+        filasPart.push(pRow);
         rows.push({ cells: [{ v: p.codigo, t: 's', s: 3 }, { v: capName, t: 's', s: 3 }, { v: p.r + ' (' + E.unitLabel(p.u) + ')' + (p.propia ? ' [partida propia]' : ' [' + p.ref + ']'), t: 's', s: 3 }, null, null, null, null,
-          { t: 'f', f: 'SUM(H' + first + ':H' + last + ')', v: E.totalOf(p), s: 4 }] });
+          { t: 'f', f: 'SUM(H' + first + ':H' + last + ')', v: E.totalOf(p), s: 4 }, { e: 1, s: 8 }, { t: 'f', f: 'ROUND(H' + pRow + '*I' + pRow + ',2)', v: 0, s: 9 }] });
         p.lineas.forEach((l) => {
           const r = rows.length + 1;
           const pend = l.hPend && (l.h === null || l.h === undefined);
@@ -160,7 +166,19 @@
             l.uds === null || l.uds === undefined ? null : { v: l.uds, t: 'n', s: 0 }, n(l.l), n(l.a), pend ? { v: 'falta', t: 's', s: 7 } : n(l.h), f] });
         });
       });
+      capCells[9] = { t: 'f', f: filasPart.length ? 'SUM(' + filasPart.map((r) => 'J' + r).join(',') + ')' : '0', v: 0, s: 12 };
     });
+    // Resumen del presupuesto: los porcentajes se pueden cambiar
+    rows.push({ cells: [] });
+    const fila = (texto, pct, formula, estilo) => { const r = rows.length + 1; rows.push({ cells: [null, null, { v: texto, t: 's', s: estilo === 13 ? 3 : 0 }, null, null, null, null, null, pct == null ? null : { v: pct, t: 'n', s: 10 }, { t: 'f', f: formula(r), v: 0, s: estilo }] }); return r; };
+    const pem = fila('PRESUPUESTO DE EJECUCIÓN MATERIAL', null, () => (filasCap.length ? 'SUM(' + filasCap.map((r) => 'J' + r).join(',') + ')' : '0'), 13);
+    const gg = fila('Gastos generales', 0.13, (r) => 'ROUND(J' + pem + '*I' + r + ',2)', 11);
+    const bi = fila('Beneficio industrial', 0.06, (r) => 'ROUND(J' + pem + '*I' + r + ',2)', 11);
+    const pec = fila('PRESUPUESTO DE EJECUCIÓN POR CONTRATA', null, () => 'J' + pem + '+J' + gg + '+J' + bi, 13);
+    const iva = fila('IVA', 0.21, (r) => 'ROUND(J' + pec + '*I' + r + ',2)', 11);
+    fila('TOTAL PRESUPUESTO', null, () => 'J' + pec + '+J' + iva, 13);
+    rows.push({ cells: [] });
+    rows.push({ cells: [null, null, { v: 'Escribe el precio unitario de cada partida en la columna amarilla; los importes y totales se calculan solos. Los porcentajes del resumen también se pueden cambiar.', t: 's', s: 7 }] });
     const cellXml = (c, ci, ri) => {
       if (!c) return '';
       const ref = COLS[ci] + ri;
@@ -170,25 +188,25 @@
       return '<c r="' + ref + '" s="' + (c.s || 0) + '"><v>' + c.v + '</v></c>';
     };
     const sheetRows = rows.map((r, i) => '<row r="' + (i + 1) + '">' + r.cells.map((c, ci) => cellXml(c, ci, i + 1)).join('') + '</row>').join('');
-    const widths = [9, 30, 60, 8, 10, 10, 10, 12];
+    const widths = [9, 30, 60, 8, 10, 10, 10, 12, 14, 15];
     const sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
       '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' +
       '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
       '<cols>' + widths.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>').join('') + '</cols>' +
       '<sheetData>' + sheetRows + '</sheetData>' +
-      '<autoFilter ref="A1:H' + rows.length + '"/>' +
+      '<autoFilter ref="A1:J' + rows.length + '"/>' +
       '<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/>' +
       '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>' +
       '</worksheet>';
     const styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-      '<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts>' +
+      '<numFmts count="3"><numFmt numFmtId="164" formatCode="#,##0.00"/><numFmt numFmtId="165" formatCode="#,##0.00\\ &quot;€&quot;"/><numFmt numFmtId="166" formatCode="0%"/></numFmts>' +
       '<fonts count="4"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font><font><sz val="10"/><color rgb="FF64748B"/><name val="Arial"/></font></fonts>' +
-      '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill></fills>' +
+      '<fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF4B8"/></patternFill></fill></fills>' +
       '<borders count="2"><border/><border><top style="thin"><color rgb="FF94A3B8"/></top></border></borders>' +
       '<cellStyleXfs count="1"><xf/></cellStyleXfs>' +
-      '<cellXfs count="8">' +
+      '<cellXfs count="14">' +
       '<xf fontId="0" fillId="0" borderId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>' +
       '<xf fontId="1" fillId="2" borderId="0" applyFont="1" applyFill="1"/>' +
       '<xf fontId="0" fillId="0" borderId="0" numFmtId="164" applyNumberFormat="1"/>' +
@@ -197,13 +215,19 @@
       '<xf fontId="2" fillId="3" borderId="0" applyFont="1" applyFill="1"/>' +
       '<xf fontId="0" fillId="0" borderId="0" numFmtId="164" applyNumberFormat="1"/>' +
       '<xf fontId="3" fillId="0" borderId="0" applyFont="1"/>' +
+      '<xf fontId="0" fillId="4" borderId="1" numFmtId="165" applyFill="1" applyBorder="1" applyNumberFormat="1" applyProtection="1"><protection locked="0"/></xf>' +
+      '<xf fontId="2" fillId="0" borderId="1" numFmtId="165" applyFont="1" applyBorder="1" applyNumberFormat="1"/>' +
+      '<xf fontId="0" fillId="4" borderId="0" numFmtId="166" applyFill="1" applyNumberFormat="1"/>' +
+      '<xf fontId="0" fillId="0" borderId="0" numFmtId="165" applyNumberFormat="1"/>' +
+      '<xf fontId="2" fillId="3" borderId="0" numFmtId="165" applyFont="1" applyFill="1" applyNumberFormat="1"/>' +
+      '<xf fontId="2" fillId="0" borderId="1" numFmtId="165" applyFont="1" applyBorder="1" applyNumberFormat="1"/>' +
       '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
     const title = xesc(obra.titulo).slice(0, 200);
     const files = [
       { name: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>' },
       { name: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>' },
       { name: 'docProps/core.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>Mediciones · ' + title + '</dc:title><dc:creator>Mediciona</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">' + new Date().toISOString().slice(0, 19) + 'Z</dcterms:created></cp:coreProperties>' },
-      { name: 'xl/workbook.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets><sheet name="Mediciones" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Mediciones!$A$1:$H$' + rows.length + '</definedName><definedName name="_xlnm.Print_Titles" localSheetId="0">Mediciones!$1:$1</definedName></definedNames><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>' },
+      { name: 'xl/workbook.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets><sheet name="Mediciones" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Mediciones!$A$1:$J$' + rows.length + '</definedName><definedName name="_xlnm.Print_Titles" localSheetId="0">Mediciones!$1:$1</definedName></definedNames><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>' },
       { name: 'xl/_rels/workbook.xml.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>' },
       { name: 'xl/styles.xml', data: styles },
       { name: 'xl/worksheets/sheet1.xml', data: sheet }
