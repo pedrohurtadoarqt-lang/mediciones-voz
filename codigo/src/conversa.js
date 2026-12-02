@@ -53,6 +53,8 @@
         [{ label: 'Prefiero que me preguntes tú', value: 'preguntame tu' }]);
     }
     resume() {
+      // Volver a entrar en la obra no es «no haber entendido»: se pregunta de nuevo sin contarlo como fallo
+      this.g.cPaso = null; this.g.cFails = 0; this.g.cMismo = 0;
       if (this.guiado) return this.siguiente(this.toma.zonas.length ? 'Seguimos.' : '');
       const n = this.toma.zonas.length;
       this.ask(n ? 'Seguimos. Llevo ' + n + ' ' + plural(n, 'zona anotada', 'zonas anotadas') + '. Cuéntame.' : 'Cuéntame la obra: por dónde empezamos y qué hay que hacer.', this.chips());
@@ -71,6 +73,7 @@
       if (/^(modo guiado clasico|asistente clasico|sin ia)\b/.test(n)) return this.aGuiado();
       if (this.guiado && this.atajo(text, n) !== false) return;
       if (/^(elegir trabajos|elige trabajos|ver trabajos|pantalla de trabajos|ver los trabajos)\b/.test(n) && this.toma.zonas.length) { this.io.trabajos && this.io.trabajos(true); return this.ask('Aquí tienes los trabajos anotados. Puedes marcar o desmarcar los que quieras y seguir hablando.', this.chips()); }
+      const oc = this.ordenesCapitulo(text); if (oc) return this.siguiente(oc, { avanza: true });
       const qn = this.quitarNombradas(text); if (qn) return this.siguiente(qn, { avanza: true });
       if (this.esConsulta(n)) return this.responderConsulta(text, n);
       // Exportar, compartir, correo: los atiende el motor
@@ -212,7 +215,7 @@
       try {
         this.obra.modo = 'conversa'; this.g.cLibre = false; this.g.cFin = false; this.g.cPaso = null;
         // Las partidas que se nombran por su número se quitan aquí mismo (la IA no siempre sabe qué número es cada una)
-        (String(texto || '').split(/(?<=[.;!?])\s+|\n+/)).forEach((fr) => { const q = this.quitarNombradas(fr); if (q) this._quitadasNota = (this._quitadasNota ? this._quitadasNota + ' ' : '') + q; });
+        (String(texto || '').split(/(?<=[.;!?])\s+|\n+/)).forEach((fr) => { const q = this.ordenesCapitulo(fr) || this.quitarNombradas(fr); if (q) this._quitadasNota = (this._quitadasNota ? this._quitadasNota + ' ' : '') + q; });
         const nota = this._quitadasNota || ''; this._quitadasNota = '';
         const r = this.aplicar(out, texto);
         if (nota && this.io && this.io.note) this.io.note(nota);
@@ -275,7 +278,7 @@
       const corta = n.split(' ').length <= 6;
       // Negativa completa («no», «no hay», «ninguna»): «no lo estás poniendo bien» NO es una negativa
       const NEG = /^(no|ninguna|ninguno|nada|no hay|no tiene|no lleva|sin huecos|ni puertas ni ventanas|nada mas|ninguna mas|no hay ninguna|no hay ninguno|no hay nada|no tiene ninguna|no tiene ninguno)$/;
-      if (/^(saltar|salta|siguiente|pasa|no lo se|no se|luego te lo digo|despues)$/.test(n) && P) {
+      if (/^(saltar|salta|siguiente|pasa|no lo se|no se|luego te lo digo|despues|siguiente (estancia|partida|pregunta|zona|habitacion|paso)|pasa a la siguiente|vamos a la siguiente|otra pregunta)$/.test(n) && P) {
         if (z) z.skip = Object.assign({}, z.skip, { [P.campo === 'med' ? 'med:' + P.preg : P.campo]: true });
         else if (P.preg) g.skipMed = Object.assign({}, g.skipMed, { [P.preg]: true });
         g.cPaso = null; this.save(); return this.siguiente('Vale, lo dejo pendiente.');
@@ -742,6 +745,12 @@
       const zs = this.toma.zonas;
       let zonas = (tr.zonas || []).map((nm) => zs.find((z) => norm(z.nombre) === norm(nm)) || zs.find((z) => norm(z.nombre).includes(norm(nm)) || norm(nm).includes(norm(z.nombre)))).filter(Boolean);
       let w = this.trabajoPara(tr, zonas);
+      if (!w && tr.quitar) {
+        // La IA puede nombrar la partida (código, número o nombre) en vez del trabajo: se quita la partida
+        const k = norm(String(tr.id || tr.codigo || tr.buscar || ''));
+        const p = k && this.obra.partidas.find((x) => norm(x.ref || '') === k || norm(x.codigo || '') === k || (tr.buscar && norm(x.r || '') === norm(tr.buscar)));
+        if (p) { this.quitarPartida(p); return { w: { id: p.ref || p.uid, label: p.r }, quitado: true }; }
+      }
       if (!w) return null;
       const g = this.g; g.sel = g.sel || {};
       // Trabajo de instalaciones dicho sobre una estancia: va a la fontanería/electricidad de esa estancia
@@ -824,9 +833,11 @@
       });
     }
     /** Quita una partida de la medición: desmarca los trabajos que la generan (para que no vuelva a salir) y recuerda que se quitó a mano. */
-    quitarPartida(p) {
+    quitarPartida(p) { return this.quitarPartidas([p]); }
+    /** Varias a la vez: al recalcular se rehacen las partidas, así que primero se recogen todos sus trabajos y luego se recalcula una sola vez. */
+    quitarPartidas(lista) {
       const o = this.obra, sel = G.seleccion(o), g = this.g, wz = new Map();
-      (p.lineas || []).forEach((l) => { if (!l.guia) return; const [wid, zid] = String(l.guia).split('|'); if (!wz.has(wid)) wz.set(wid, new Set()); wz.get(wid).add(zid); });
+      lista.forEach((p) => (p.lineas || []).forEach((l) => { if (!l.guia) return; const [wid, zid] = String(l.guia).split('|'); if (!wz.has(wid)) wz.set(wid, new Set()); wz.get(wid).add(zid); }));
       wz.forEach((zids, wid) => {
         const s = sel[wid]; if (!s) return;
         const resto = (s.zonas || []).filter((z) => !zids.has(z));
@@ -834,14 +845,14 @@
         s.manual = true; s.quitado = true;
         if (g.resp) Object.keys(g.resp).forEach((k) => { const [w0, z0] = k.split('|'); if (w0 === wid && zids.has(z0)) delete g.resp[k]; });
       });
-      o.partidas = o.partidas.filter((x) => x !== p);
-      if (o.activa === p.uid) o.activa = null;
+      o.partidas = o.partidas.filter((x) => !lista.includes(x));
+      if (lista.some((p) => o.activa === p.uid)) o.activa = null;
       if (wz.size) this.regenerar(); else this.save();
       return true;
     }
     /** Partidas de la medición con su número y los trabajos que las generan (para que la IA sepa qué es «la 1.02»). */
     partidasCtx() {
-      return (this.obra.partidas || []).filter((p) => p.lineas.length).slice(0, 120).map((p) => ({ num: p.codigo, codigo: p.ref || '', r: (p.r || '').slice(0, 90), ids: [...new Set(p.lineas.map((l) => String(l.guia || '').split('|')[0]).filter(Boolean))] }));
+      return (this.obra.partidas || []).filter((p) => p.lineas.length).slice(0, 120).map((p) => ({ num: p.codigo, cap: (p.codigo || '').slice(0, 2) + ' ' + (p.chapTitle || ''), codigo: p.ref || '', r: (p.r || '').slice(0, 90), ids: [...new Set(p.lineas.map((l) => String(l.guia || '').split('|')[0]).filter(Boolean))] }));
     }
     /** Partidas nombradas por su número en la frase («quita la partida 1.02», «la 03.04 sobra»). */
     partidasNombradas(text) {
@@ -852,6 +863,55 @@
       while ((m = re.exec(t))) { const cod = pad(m[1]) + '.' + pad(m[2]); const p = this.obra.partidas.find((x) => x.codigo === cod); if (p && !out.includes(p)) out.push(p); }
       return out;
     }
+    /** Capítulo nombrado por su número («capítulo 5», «capítulo cinco») o por su nombre («el de pinturas»). */
+    capituloNombrado(frase) {
+      const caps = E.obraChapters(this.obra), W = { uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15 };
+      const t = norm(frase || '');
+      const m = t.match(/\bcapitulo\s+(?:numero\s+)?(\d{1,2}|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince)\b/);
+      if (m) { const nn = String(W[m[1]] || +m[1]).padStart(2, '0'); const c = caps.find((x) => x.codigo === nn); if (c) return c; }
+      const tras = (t.split(/\bcapitulo\b/)[1] || '').replace(/^\s*(de|del|de la|de los|de las)\s+/, '');
+      const pal = tras.split(' ').filter((x) => x.length >= 5).map((x) => x.slice(0, 5));
+      if (!pal.length) return null;
+      let best = null, nota = 0;
+      caps.forEach((c) => { const ws = norm(c.titulo).split(/\W+/).filter((x) => x.length >= 5).map((x) => x.slice(0, 5)); const n = pal.filter((x) => ws.includes(x)).length; if (n > nota) { nota = n; best = c; } });
+      return best;
+    }
+    /** Partida nombrada por número o, si no, por las palabras de su nombre («la pintura del patio»). */
+    partidaNombrada(frase) {
+      const ps = this.partidasNombradas(frase); if (ps.length) return ps[0];
+      const pal = norm(frase || '').split(' ').filter((x) => x.length >= 5 && !/^(partida|capitulo|mueve|muevela|pasala|ponla|llevala|cambia|cambiala|quiero|tiene|tienes|donde|deberia|estar)$/.test(x)).map((x) => x.slice(0, 5));
+      let best = null, nota = 0;
+      (this.obra.partidas || []).filter((p) => p.lineas.length).forEach((p) => { const ws = norm(p.r || '').split(/\W+/).map((x) => x.slice(0, 5)); const n = pal.filter((x) => ws.includes(x)).length; if (n > nota) { nota = n; best = p; } });
+      return nota >= 2 ? best : null;
+    }
+    /** Mueve una partida a otro capítulo (o a uno nuevo). Se guarda en la obra y se mantiene al recalcular. */
+    moverPartida(p, c, nuevoTitulo) {
+      const o = this.obra; o.orden = o.orden || {};
+      const k = p.ref || p.uid, cambio = c ? { chap: c.chap, chapTitle: c.titulo, chapOrder: c.order, pos: 1e6 } : { chap: 'U-' + Date.now().toString(36), chapTitle: String(nuevoTitulo).toUpperCase(), chapOrder: Math.max(0, ...E.obraChapters(o).map((x) => +x.order || 0)) + 1, pos: 0 };
+      o.orden[k] = Object.assign({}, o.orden[k], cambio); Object.assign(p, cambio);
+      E.obraChapters(o); this.save();
+    }
+    /** Órdenes sobre capítulos y movimientos, sin IA: «quita el capítulo de saneamiento», «pasa la 5.13 al capítulo de pinturas». */
+    ordenesCapitulo(text) {
+      const n = norm(text || '');
+      if (/\b(quita|quitar|elimina|eliminar|borra|borrar|fuera|sobra)\w*\b.*\bcapitulo\b/.test(n) && !/\bpartida\b/.test(n)) {
+        const c = this.capituloNombrado(text); if (!c) return null;
+        this.snapshot();
+        const ps = c.partidas.slice(); this.quitarPartidas(ps);
+        return 'Quito el capítulo ' + c.codigo + ' (' + c.titulo.toLowerCase() + ') con sus ' + ps.length + ' ' + plural(ps.length, 'partida') + '.';
+      }
+      if (/\b(mueve\w*|muevela|pasa\w*|pon\w*|lleva\w*|cambia\w*|mete\w*|traslada\w*)\b.*\b(al|a un|en el|a otro|en otro|dentro del)\s+(nuevo\s+)?capitulo\b/.test(n)) {
+        const [antes] = n.split(/\b(al|a un|en el|a otro|en otro|dentro del)\s+(nuevo\s+)?capitulo\b/);
+        const p = this.partidaNombrada(antes); if (!p) return null;
+        const nuevo = n.match(/\b(?:a un|en un|a otro|en otro)?\s*(?:capitulo nuevo|nuevo capitulo)\s+(?:de |del |llamado |que se llame )?(.+)$/);
+        this.snapshot();
+        if (nuevo && nuevo[1]) { this.moverPartida(p, null, nuevo[1].trim()); return 'Paso la partida «' + p.r.toLowerCase() + '» a un capítulo nuevo: ' + nuevo[1].trim().toUpperCase() + '.'; }
+        const c = this.capituloNombrado(n.slice(antes.length)); if (!c) return null;
+        if (c.chap === p.chap) return 'La partida «' + p.r.toLowerCase() + '» ya está en el capítulo ' + c.titulo.toLowerCase() + '.';
+        this.moverPartida(p, c); return 'Paso la partida «' + p.r.toLowerCase() + '» al capítulo ' + c.titulo.toLowerCase() + '.';
+      }
+      return null;
+    }
     /** «Quita la partida 1.02», «la 3.04 está duplicada», «la 1.02 te la has inventado»: se quita sin esperar a la IA. */
     quitarNombradas(text) {
       const n = norm(text || '');
@@ -859,7 +919,7 @@
       const ps = this.partidasNombradas(text); if (!ps.length) return null;
       this.snapshot();
       const txt = ps.map((p) => p.codigo + ' (' + p.r.replace(/\s*\(.*?\)\s*$/, '').toLowerCase() + ')');
-      ps.forEach((p) => this.quitarPartida(p));
+      this.quitarPartidas(ps);
       return 'Quito ' + (ps.length === 1 ? 'la partida ' : 'las partidas ') + lista(txt) + '.';
     }
     /** Reparación de obras afectadas por un fallo anterior: trabajos de suelo o techo convertidos en «¿cuánto mide la pared…?»

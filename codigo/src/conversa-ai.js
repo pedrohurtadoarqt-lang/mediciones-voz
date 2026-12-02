@@ -151,7 +151,7 @@
       ctx.zona ? 'ZONA EN CURSO: ' + ctx.zona : '',
       'TOMA ACTUAL (ref | ámbito | nombre | datos):\n' + (zs || '(nada todavía)'),
       'TRABAJOS ANOTADOS (id | trabajo | zonas):\n' + (ws || '(ninguno)'),
-      (ctx.partidas || []).length ? 'PARTIDAS DE LA MEDICIÓN (nº | código | resumen | ids de los trabajos que la generan). Si pide quitar una partida por su número o su nombre, o dice que sobra, está duplicada o es inventada, manda esos ids con "quitar": true:\n' + ctx.partidas.map((p) => p.num + ' | ' + p.codigo + ' | ' + p.r + ' | ' + (p.ids || []).join(', ')).join('\n') : '',
+      (ctx.partidas || []).length ? 'PARTIDAS DE LA MEDICIÓN (nº | capítulo | código | resumen | ids de los trabajos que la generan). Si pide quitar una partida por su número o su nombre, o dice que sobra, está duplicada o es inventada, manda esos ids con "quitar": true. Para quitar un capítulo entero, quita los ids de todas sus partidas. Mover partidas de capítulo lo hace la app sola: no digas que no se puede.\n' + ctx.partidas.map((p) => p.num + ' | ' + (p.cap || '') + ' | ' + p.codigo + ' | ' + p.r + ' | ' + (p.ids || []).join(', ')).join('\n') : '',
       ctx.faltan && ctx.faltan.length ? 'FALTA PARA MEDIR:\n- ' + ctx.faltan.join('\n- ') : 'FALTA PARA MEDIR: nada',
       ctx.esperando ? 'LA APP ACABA DE PREGUNTAR: ' + ctx.esperando : '',
       ctx.guiado ? 'MODO GUIADO: la app va preguntando paso a paso. Lo normal es que la frase conteste a esa pregunta: anótalo en esa zona (si dice que no hay puertas ni ventanas, "huecos_modo": "reemplazar" con "huecos" vacío). Pero anota TAMBIÉN todo lo demás que diga, aunque sea de otra zona o de más adelante. Deja "pregunta" vacía (la app pregunta lo siguiente) salvo que algo sea ambiguo de verdad.' : '',

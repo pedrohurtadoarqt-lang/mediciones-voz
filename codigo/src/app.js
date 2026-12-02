@@ -1558,6 +1558,7 @@
     if (!txt) return toast('No hay texto de corrección.');
     if (!(window.Cloud && Cloud.user)) return toast('Entra en tu cuenta para aplicar la corrección.');
     progIni('vproc', 'Aplicando la corrección', 10000 + txt.length * 12);
+    logObra('user', 'Nota de corrección: ' + txt);
     S.vProcesando = true; render();
     try {
       const C = dialog.conversa, ctx = C.contexto('');
