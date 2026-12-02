@@ -56,6 +56,16 @@
     const pc = partCodes(caps);
     const rootCode = (clean(obra.titulo).toUpperCase().replace(/[^A-Z0-9]+/g, '').slice(0, 14) || 'OBRA') + '##';
     const R = [];
+    // Descompuestos de la base (sin precios): Presto calcula el precio de la partida al poner precio a sus conceptos
+    let DS = null; try { DS = opts.descompuestos || (root.descompuestos ? root.descompuestos() : null); } catch (e) { DS = null; }
+    const conceptos = new Set(), descs = [];
+    const anotarDesc = (code, base, prof) => {
+      if (!DS || !DS.d[base] || prof > 6) return false;
+      descs.push('~D|' + code + '|' + DS.d[base] + '|');
+      const p = DS.d[base].split('\\');
+      for (let i = 0; i < p.length; i += 3) { const h = (p[i] || '').trim(); if (!h || conceptos.has(h)) continue; conceptos.add(h); if (DS.d[h]) anotarDesc(h, h, prof + 1); }
+      return true;
+    };
     R.push('~V|' + clean(opts.propietario || '') + '|FIEBDC-3/2016\\' + ddmmyyyy(now) + '|Mediciona|' + clean(obra.titulo) + '\\|ANSI|Estado de mediciones sin precios|2|||');
     R.push('~K|-9\\2\\3\\3\\2\\2\\2\\2\\EUR\\|0\\13\\6\\\\21|3\\2\\\\3\\3\\\\2\\2\\2\\-9\\2\\3\\3\\2\\EUR\\||');
     // Raíz
@@ -69,7 +79,8 @@
       R.push('~D|' + cc + '|' + c.partidas.map((p) => pc.get(p) + '\\1\\' + num(E.totalOf(p), 3) + '\\').join('') + '|');
       c.partidas.forEach((p, pi) => {
         const code = pc.get(p);
-        R.push('~C|' + code + '|' + (UNIT_BC3[p.u] || p.u) + '|' + clean(p.r) + '|0|' + ddmmyy(now) + '|0|');
+        const conDesc = anotarDesc(code, String(p.ref || '').replace(/#/g, ''), 0);
+        R.push('~C|' + code + '|' + (UNIT_BC3[p.u] || p.u) + '|' + clean(p.r) + '|' + (conDesc ? '' : '0') + '|' + ddmmyy(now) + '|0|');
         if (p.t) R.push('~T|' + code + '|' + cleanT(p.t) + '|');
         const lines = p.lineas.map((l) => {
           const pend = l.hPend && (l.h === null || l.h === undefined);
@@ -79,6 +90,9 @@
         R.push('~M|' + cc + '\\' + code + '|' + (ci + 1) + '\\' + (pi + 1) + '\\|' + num(E.totalOf(p), 3) + '|' + lines + '|');
       });
     });
+    // Conceptos de los descompuestos (mano de obra 1, maquinaria 2, materiales 3) sin precio, y sus descomposiciones
+    conceptos.forEach((h) => { const c = DS.c[h] || ['', h, '0']; R.push('~C|' + clean(h) + '|' + clean(c[0]) + '|' + clean(c[1]) + '||' + ddmmyy(now) + '|' + (c[2] === '%' ? '' : clean(c[2] || '0')) + '|'); });
+    descs.forEach((d) => R.push(d));
     return encodeCp1252(R.join('\r\n') + '\r\n');
   }
 
