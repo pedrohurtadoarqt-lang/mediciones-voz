@@ -625,12 +625,12 @@
           '<td>' + E.fmtUds(l.uds) + '</td>' + cell('l') + cell('a') + cell('h') + '<td class="p">' + (l.hPend && l.h == null ? '<span class="pend">—</span>' : E.fmt(E.parcial(l))) + '</td>' +
           '<td><div class="rowbtns"><button data-a="editl" data-i="' + i + '" aria-label="Editar línea ' + (i + 1) + '">' + ICON.edit + '</button><button data-a="dell" data-i="' + i + '" aria-label="Borrar línea ' + (i + 1) + '">' + ICON.del + '</button></div></td></tr>';
       }).join('');
-      mon = '<section class="monitor"><div class="mon-head"><div class="left"><div class="code"><b>' + esc(p.codigo || '') + '</b> · ' + esc(p.ref) + ' · ' + esc(p.chapTitle) + '</div><button class="resumen linklike" data-a="pickp" aria-label="Cambiar partida">' + esc(p.r) + ' <span class="edit-hint">cambiar</span></button></div>' +
+      mon = (dialog.conversa && dialog.conversa.activo ? '<button class="btn small volverlista" data-a="volverlista">‹ Volver a ' + (S.volverA && S.volverA.view === 'resumen' ? 'el resumen' : 'la lista') + '</button>' : '') + '<section class="monitor"><div class="mon-head"><div class="left"><div class="code"><b>' + esc(p.codigo || '') + '</b> · ' + esc(p.ref) + ' · ' + esc(p.chapTitle) + '</div><button class="resumen linklike" data-a="pickp" aria-label="Cambiar partida">' + esc(p.r) + ' <span class="edit-hint">cambiar</span></button></div>' +
         '<div class="total"><div class="lbl">Total</div><span class="big num">' + E.fmt(E.totalOf(p)) + '</span><span class="u">' + unitL(p.u) + '</span></div></div>' +
         (p.lineas.length ? '<div class="tablewrap"><table class="lines"><thead><tr><th>#</th><th>Estancia / comentario</th><th>Uds</th><th>Largo</th><th>Ancho</th><th>Alto</th><th>Parcial</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
           : '<p class="empty">Sin líneas todavía. ' + esc(spec.ask) + '</p>') +
         '<div class="fotobloque"><span class="hint">Fotos de referencia</span>' + fotosHTML('p', p.uid, p.fotos) + '</div>' +
-        '<div class="row"><button class="btn small" data-a="chg">Cambiar partida</button><button class="btn small" data-a="addl">Añadir línea a mano</button><button class="btn small" data-a="close">Cerrar partida</button><button class="btn small danger" data-a="delp" data-uid="' + p.uid + '">Eliminar partida</button><button class="btn small" data-a="resumen">Resumen de obra</button></div></section>';
+        '<div class="row"><button class="btn small" data-a="chg">Cambiar partida</button><button class="btn small" data-a="addl">Añadir línea a mano</button><button class="btn small" data-a="close">Cerrar partida</button><button class="btn small" data-a="pcap" data-uid="' + p.uid + '">⇄ Cambiar de capítulo</button><button class="btn small danger" data-a="delp" data-uid="' + p.uid + '">Eliminar partida</button><button class="btn small" data-a="resumen">Resumen de obra</button></div></section>';
     }
     return '<div class="ctx">' + est + amb + '</div>' + mon;
   }
@@ -812,6 +812,8 @@
     const ests = o.estancias || [];
     let h = '<div class="chips">' + ['Todas'].concat(ests).map((e) => '<button class="chip' + ((S.filterEst || 'Todas') === e ? ' primary' : '') + '" data-a="fest" data-e="' + esc(e) + '">' + esc(e) + '</button>').join('') + '</div>';
     if (!caps.length) return h + '<div class="card"><p class="hint">Todavía no hay partidas en esta obra.</p></div>';
+    h += '<div class="row ordbar"><button class="btn small' + (S.ordenar ? ' primary' : '') + '" data-a="ordenar">' + (S.ordenar ? '✓ Hecho' : '↕ Ordenar partidas y capítulos') + '</button>' + (S.ordenar ? '' : '<span class="hint">⇄ cambia una partida de capítulo · 🗑 la elimina</span>') + '</div>' +
+      (S.ordenar ? '<p class="hint">▲ ▼ cambia el orden de la partida dentro de su capítulo; ⇄ la pasa a otro capítulo o a uno nuevo; los capítulos se suben, bajan y renombran con sus botones. El orden se mantiene aunque se recalcule la medición y sale igual en el PDF, el Excel y el BC3.</p>' : '');
     const fe = S.filterEst && S.filterEst !== 'Todas' ? E.norm(S.filterEst) : null;
     caps.forEach((c) => {
       const ps = c.partidas.filter((p) => !fe || p.lineas.some((l) => E.norm(l.est || '') === fe));
@@ -819,9 +821,12 @@
       const hh = h; h = '';
       ps.forEach((p) => {
         const tot = fe ? E.round2(p.lineas.filter((l) => E.norm(l.est || '') === fe).reduce((a, l) => a + E.parcial(l), 0)) : E.totalOf(p);
-        h += '<div class="prow">' + '<button class="pitem' + (p.uid === o.activa ? ' on' : '') + '" data-a="goto" data-uid="' + p.uid + '"><span class="c">' + p.codigo + '</span><span class="r">' + esc(p.r) + '<small>' + esc(p.ref) + ' · ' + p.lineas.length + ' líneas</small></span><span class="t num">' + E.fmt(tot) + ' ' + unitL(p.u) + '</span></button>' + '<button class="iconbtn sm pdel" data-a="delp" data-uid="' + p.uid + '" aria-label="Eliminar la partida ' + p.codigo + '">' + ICON.del + '</button></div>';
+        h += '<div class="prow">' + '<button class="pitem' + (p.uid === o.activa ? ' on' : '') + '" data-a="goto" data-uid="' + p.uid + '"><span class="c">' + p.codigo + '</span><span class="r">' + esc(p.r) + '<small>' + esc(p.ref) + ' · ' + p.lineas.length + ' líneas</small></span><span class="t num">' + E.fmt(tot) + ' ' + unitL(p.u) + '</span></button>' + (S.ordenar
+          ? '<span class="pmov"><button class="iconbtn sm" data-a="pmov" data-uid="' + p.uid + '" data-d="-1" aria-label="Subir la partida ' + p.codigo + '">▲</button><button class="iconbtn sm" data-a="pmov" data-uid="' + p.uid + '" data-d="1" aria-label="Bajar la partida ' + p.codigo + '">▼</button><button class="iconbtn sm" data-a="pcap" data-uid="' + p.uid + '" aria-label="Cambiar de capítulo la partida ' + p.codigo + '">⇄</button></span>'
+          : '<span class="pmov"><button class="iconbtn sm" data-a="pcap" data-uid="' + p.uid + '" aria-label="Cambiar de capítulo la partida ' + p.codigo + '" title="Cambiar de capítulo">⇄</button><button class="iconbtn sm pdel" data-a="delp" data-uid="' + p.uid + '" aria-label="Eliminar la partida ' + p.codigo + '">' + ICON.del + '</button></span>') + '</div>';
       });
       const tot = ps.length + ' ' + (ps.length === 1 ? 'partida' : 'partidas');
+      if (S.ordenar) h = '<div class="row capmov"><button class="btn small" data-a="cmov" data-ch="' + esc(c.chap) + '" data-d="-1">▲ Subir capítulo</button><button class="btn small" data-a="cmov" data-ch="' + esc(c.chap) + '" data-d="1">▼ Bajar</button><button class="btn small" data-a="cren" data-ch="' + esc(c.chap) + '">Renombrar</button></div>' + h;
       h = hh + capituloHTML('r' + c.codigo, '<span class="c">' + c.codigo + '</span><span class="t">' + esc(c.titulo) + '</span><span class="n">' + tot + '</span>', '<div class="plist">' + h + '</div>', ps.some((p) => p.uid === o.activa) || caps.length <= 2);
     });
     h += '<div class="row"><button class="btn primary" data-a="pdf" data-id="' + o.id + '">Exportar PDF</button><button class="btn" data-a="xlsx" data-id="' + o.id + '">Exportar Excel</button><button class="btn" data-a="bc3" data-id="' + o.id + '">Exportar BC3</button><button class="btn primary" data-a="share" data-id="' + o.id + '">Compartir</button><button class="btn" data-a="sendmail" data-id="' + o.id + '">Enviar al correo</button><button class="btn" data-a="back2obra">Volver a medir</button></div>';
@@ -2139,6 +2144,12 @@
       case 'cguardar': certLeerFicha(el.dataset.k); saveObra(); closeSheet(); render(); break;
       case 'csig': certLeerFicha(el.dataset.k); saveObra(); render(); certSiguiente(el.dataset.k); break;
       case 'cexp': exportCert(el.dataset.k); break;
+      case 'ordenar': S.ordenar = !S.ordenar; render(); break;
+      case 'pmov': ordenMover(el.dataset.uid, +el.dataset.d); break;
+      case 'pcap': ordenCapitulo(el.dataset.uid); break;
+      case 'pcapsel': { const o = S.obra, p = o.partidas.find((x) => x.uid === el.dataset.uid), c = E.obraChapters(o).find((x) => x.chap === el.dataset.ch); if (p && c) { ordenFijar(p, { chap: c.chap, chapTitle: c.titulo, chapOrder: c.order, pos: 1e6 }); saveObra(); closeSheet(); render(); toast('Partida movida a ' + c.titulo + '.'); } break; }
+      case 'cmov': capMover(el.dataset.ch, +el.dataset.d); break;
+      case 'cren': capRenombrar(el.dataset.ch); break;
       case 'delp': {
         const p = S.obra && S.obra.partidas.find((x) => x.uid === el.dataset.uid); if (!p) break;
         confirmSheet('¿Eliminar la partida ' + p.codigo + ' «' + p.r + '»? No volverá a salir aunque se regeneren las mediciones.', 'Eliminar partida', () => {
@@ -2203,7 +2214,8 @@
       case 'pdf': { closeSheet(); const o = S.obras.find((x) => x.id === el.dataset.id) || S.obra; if (o) { await loadCatalog(o.catalogo || 'palma48'); exportPdf(o); } break; }
       case 'delobra': { const o = S.obras.find((x) => x.id === el.dataset.id); confirmSheet('¿Borrar la obra «' + o.titulo + '»?', 'Borrar obra', async () => { S.obras = S.obras.filter((x) => x.id !== o.id); await StorageAdapter.del('obras', o.id); if (window.Cloud) Cloud.deleteObra(o.id); if (S.obra && S.obra.id === o.id) S.obra = null; render(); }); break; }
       case 'estancia': if (S.obra.ambito) { VoiceAdapter.stopSpeaking(); dialog.handle('siguiente estancia'); } break;
-      case 'close': dialog.handle('siguiente partida'); break;
+      case 'close': if (dialog.conversa && dialog.conversa.activo) { volverALista(); break; } dialog.handle('siguiente partida'); break;
+      case 'volverlista': volverALista(); break;
       case 'chg': case 'pickp': sayToken++; VoiceAdapter.stopSpeaking(); VoiceAdapter.stopListening(); pickSheet(); break;
       case 'pickdoc': { const d = catFor(S.obra).byCode.get(el.dataset.code); closeSheet(); if (d) { if (!S.session && !S.ended) { VoiceAdapter.unlock(); S.session = true; } dialog.replaceActive(d); } break; }
       case 'stop': dialog.stopAll(); break;
@@ -2211,7 +2223,7 @@
       case 'addl': editLineSheet(-1, true); break;
       case 'editl': editLineSheet(+el.dataset.i, false); break;
       case 'dell': { const p = dialog.active(); const i = +el.dataset.i; dialog.snapshot(); p.lineas.splice(i, 1); saveObra(); render(); toast('Línea ' + (i + 1) + ' borrada', true); break; }
-      case 'goto': if (dialog.conversa && dialog.conversa.activo) { S.obra.activa = el.dataset.uid; saveObra(); render(); break; } S.obra.activa = el.dataset.uid; S.view = 'obra'; saveObra(); render(); { const p = dialog.active(); dialog.state = { mode: 'idle' }; say('Partida ' + p.r + '. Total ' + E.fmt(E.totalOf(p)) + ' ' + E.unitSpoken(p.u) + '. ' + E.dimsSpec(p).ask, dialog.idleChips()); } break;
+      case 'goto': S.volverA = { view: S.view, scroll: $('#view').scrollTop }; if (dialog.conversa && dialog.conversa.activo) { S.obra.activa = el.dataset.uid; S.view = 'obra'; saveObra(); render(); $('#view').scrollTop = 0; break; } S.obra.activa = el.dataset.uid; S.view = 'obra'; saveObra(); render(); { const p = dialog.active(); dialog.state = { mode: 'idle' }; say('Partida ' + p.r + '. Total ' + E.fmt(E.totalOf(p)) + ' ' + E.unitSpoken(p.u) + '. ' + E.dimsSpec(p).ask, dialog.idleChips()); } break;
       case 'fest': S.filterEst = el.dataset.e; render(); break;
       case 'logodel': S.settings.logo = ''; await saveSettings(); render(); break;
       case 'guiada': if (dialog.conversa && dialog.conversa.activo) { if (!S.session && !S.ended) { VoiceAdapter.unlock(); S.session = true; } S.view = 'obra'; render(); const C = dialog.conversa; if (C.aiOk && !C.aiOk()) C.aGuiado(); else { C.g.cLibre = false; C.save(); C.siguiente('Vale, te pregunto yo.'); } } else if (dialog.guia) { if (!S.session && !S.ended) { VoiceAdapter.unlock(); S.session = true; } S.view = 'obra'; dialog.guia.start(); render(); } break;
@@ -2281,7 +2293,7 @@
     if (ev.target.id === 'logofile' && ev.target.files[0]) { try { S.settings.logo = await leerLogo(ev.target.files[0]); await saveSettings(); render(); toast('Logo guardado: saldrá en el PDF'); } catch (e) { toast(e.message); } }
   });
   $('#btnHelp').addEventListener('click', () => (S.view === 'manual' ? cerrarManual() : abrirManual()));
-  $('#btnBack').addEventListener('click', () => { if (S.view === 'manual') return cerrarManual(); if (CRec.rec) return toast('Termina la grabación antes de salir (botón «Terminar»).'); if (S.view === 'visita' && Grab.rec) return toast('Termina la grabación antes de salir (botón «Terminar»).'); if (S.view === 'visita' && S.vElegir && (visitaDe(S.obra).notas || []).length) { S.vElegir = false; return render(); } if (S.view === 'visita' && Grab.stream) { try { Grab.stream.getTracks().forEach((t) => t.stop()); } catch (e) {} Grab.stream = null; releaseAwake(); } if (S.view === 'misobras') { S.view = 'obras'; render(); } else if (S.view === 'obra' || S.view === 'cert' || !S.obra) goObras(); else if (S.view === 'trabajos') { S.view = 'obra'; render(); } else { S.view = 'obra'; render(); } });
+  $('#btnBack').addEventListener('click', () => { if (S.view === 'manual') return cerrarManual(); if (CRec.rec) return toast('Termina la grabación antes de salir (botón «Terminar»).'); if (S.view === 'visita' && Grab.rec) return toast('Termina la grabación antes de salir (botón «Terminar»).'); if (S.view === 'visita' && S.vElegir && (visitaDe(S.obra).notas || []).length) { S.vElegir = false; return render(); } if (S.view === 'visita' && Grab.stream) { try { Grab.stream.getTracks().forEach((t) => t.stop()); } catch (e) {} Grab.stream = null; releaseAwake(); } if (S.view === 'misobras') { S.view = 'obras'; render(); } else if (S.view === 'obra' && S.obra && S.obra.activa && dialog.conversa && dialog.conversa.activo) volverALista(); else if (S.view === 'obra' || S.view === 'cert' || !S.obra) goObras(); else if (S.view === 'trabajos') { S.view = 'obra'; render(); } else { S.view = 'obra'; render(); } });
   $('#btnMenu').addEventListener('click', menuSheet);
   $('#btnSol').addEventListener('click', () => { S.settings.mode = S.settings.mode === 'sol' ? 'obra' : 'sol'; saveSettings(); render(); });
   $('#btnDock').addEventListener('click', () => { S.settings.dockMin = !S.settings.dockMin; saveSettings(); renderMic(); });
@@ -2300,6 +2312,54 @@
     else VoiceAdapter.listen(true);
   });
   $('#btnStart').addEventListener('click', () => startSession());
+  /* ---- Orden de partidas y capítulos (elegido a mano; se guarda en la obra y sobrevive a los recálculos) ---- */
+  function ordenFijar(p, cambio) {
+    const o = S.obra; o.orden = o.orden || {};
+    const k = p.ref || p.uid; o.orden[k] = Object.assign({}, o.orden[k], cambio);
+    Object.assign(p, cambio);
+  }
+  function ordenMover(uid, d) {
+    const o = S.obra, caps = E.obraChapters(o);
+    const c = caps.find((x) => x.partidas.some((p) => p.uid === uid)); if (!c) return;
+    const ps = c.partidas, i = ps.findIndex((p) => p.uid === uid), j = i + d;
+    if (j < 0 || j >= ps.length) return toast(d < 0 ? 'Ya es la primera del capítulo.' : 'Ya es la última del capítulo.');
+    [ps[i], ps[j]] = [ps[j], ps[i]];
+    ps.forEach((p, n) => ordenFijar(p, { pos: n }));
+    saveObra(); render();
+  }
+  function ordenCapitulo(uid) {
+    const o = S.obra, caps = E.obraChapters(o), p = o.partidas.find((x) => x.uid === uid); if (!p) return;
+    sheet('<h2>Mover la partida ' + esc(p.codigo) + '</h2><p class="hint">' + esc(p.r) + '</p><div class="menu-list">' +
+      caps.filter((c) => c.chap !== p.chap).map((c) => '<button data-a="pcapsel" data-uid="' + uid + '" data-ch="' + esc(c.chap) + '"><b>' + c.codigo + '</b>&nbsp;' + esc(c.titulo) + '</button>').join('') + '</div>' +
+      '<form id="fcapnuevo" class="row" style="margin-top:12px;flex-wrap:nowrap"><input id="capnuevo" placeholder="O a un capítulo nuevo: «Trabajos previos»" style="flex:1"><button class="btn primary" type="submit">Crear</button></form>' +
+      '<div class="row"><button class="btn" data-a="closesheet">Cancelar</button></div>');
+    $('#fcapnuevo').addEventListener('submit', (e) => {
+      e.preventDefault(); const t = $('#capnuevo').value.trim(); if (!t) return;
+      const max = Math.max(0, ...E.obraChapters(o).map((c) => +c.order || 0));
+      ordenFijar(p, { chap: 'U-' + Date.now().toString(36), chapTitle: t.toUpperCase(), chapOrder: max + 1, pos: 0 });
+      saveObra(); closeSheet(); render(); toast('Partida movida al capítulo «' + t.toUpperCase() + '».');
+    });
+  }
+  function capMover(chap, d) {
+    const o = S.obra, caps = E.obraChapters(o), i = caps.findIndex((c) => c.chap === chap), j = i + d;
+    if (i < 0 || j < 0 || j >= caps.length) return toast(d < 0 ? 'Ya es el primer capítulo.' : 'Ya es el último capítulo.');
+    [caps[i], caps[j]] = [caps[j], caps[i]];
+    o.capOrden = {}; caps.forEach((c, n) => { o.capOrden[c.chap] = n; });
+    saveObra(); render();
+  }
+  function capRenombrar(chap) {
+    const o = S.obra, c = E.obraChapters(o).find((x) => x.chap === chap); if (!c) return;
+    sheet('<h2>Renombrar el capítulo ' + c.codigo + '</h2><form id="fcapren"><div class="field"><input id="capren" value="' + esc(c.titulo) + '"></div><div class="row"><button class="btn primary" type="submit">Guardar</button><button class="btn" type="button" data-a="closesheet">Cancelar</button></div></form>');
+    $('#fcapren').addEventListener('submit', (e) => { e.preventDefault(); const t = $('#capren').value.trim(); if (!t) return; o.capTitulos = Object.assign({}, o.capTitulos, { [chap]: t.toUpperCase() }); saveObra(); closeSheet(); render(); });
+  }
+  /** Cierra la partida abierta y vuelve a la lista donde estaba (Resumen o toma de datos), en el mismo punto. */
+  function volverALista() {
+    if (!S.obra) return;
+    S.obra.activa = null; saveObra();
+    const v = S.volverA || {}; S.volverA = null;
+    S.view = v.view === 'resumen' ? 'resumen' : 'obra'; render();
+    if (v.scroll != null) requestAnimationFrame(() => { $('#view').scrollTop = v.scroll; });
+  }
   function goObras() { S.greetPending = false; S.session = false; S.ended = false; releaseAwake(); VoiceAdapter.stopSpeaking(); VoiceAdapter.stopListening(); sayToken++; S.view = S.volverLista && S.view !== 'misobras' ? 'misobras' : 'obras'; S.volverLista = false; render(); }
 
   /* ---- Importación de BC3 ---- */

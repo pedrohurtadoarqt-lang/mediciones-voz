@@ -2302,15 +2302,22 @@
 
   /* ---------------- Numeración de obra (01, 01.01…) ---------------- */
   function obraChapters(obra) {
+    // Orden y capítulos elegidos a mano (se guardan aparte: las partidas del asistente se rehacen al recalcular)
+    const ov = obra.orden || {}, co = obra.capOrden || {}, ct = obra.capTitulos || {};
+    obra.partidas.forEach((p) => {
+      const o = ov[p.ref || p.uid];
+      if (o) { if (o.chap) { p.chap = o.chap; p.chapTitle = o.chapTitle; p.chapOrder = o.chapOrder; } if (o.pos != null) p.pos = o.pos; }
+      if (ct[p.chap]) p.chapTitle = ct[p.chap];
+    });
     const map = new Map();
     obra.partidas.forEach((p) => {
-      if (!map.has(p.chap)) map.set(p.chap, { chap: p.chap, titulo: p.chapTitle, order: p.chapOrder ?? 9999, partidas: [] });
+      if (!map.has(p.chap)) map.set(p.chap, { chap: p.chap, titulo: p.chapTitle, order: co[p.chap] ?? p.chapOrder ?? 9999, partidas: [] });
       map.get(p.chap).partidas.push(p);
     });
-    const caps = [...map.values()].sort((a, b) => a.order - b.order || a.titulo.localeCompare(b.titulo));
+    const caps = [...map.values()].sort((a, b) => a.order - b.order || String(a.titulo).localeCompare(String(b.titulo)));
     caps.forEach((c, i) => {
       c.codigo = String(i + 1).padStart(2, '0');
-      c.partidas.sort((a, b) => (a.creada || 0) - (b.creada || 0));
+      c.partidas.sort((a, b) => (a.pos ?? 1e9) - (b.pos ?? 1e9) || (a.creada || 0) - (b.creada || 0));
       c.partidas.forEach((p, j) => { p.codigo = c.codigo + '.' + String(j + 1).padStart(2, '0'); });
     });
     return caps;

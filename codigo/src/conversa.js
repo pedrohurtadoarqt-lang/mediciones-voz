@@ -694,7 +694,10 @@
       let d = tr.codigo && cat ? cat.byCode.get(tr.codigo) : null;
       if (!d && tr.buscar && cat && cat.index) {
         const ajeno = amb === 'interior' ? /CUBIERT|FACHAD|PISCIN|URBANIZ|JARDIN|CIMENTAC|ESTRUCTUR/i : amb === 'fachada' ? /CUBIERT|PISCIN|SOLADO|URBANIZ/i : amb === 'cubierta' ? /PISCIN|FACHAD|URBANIZ/i : /^$/;
-        const res = cat.index.search(tr.buscar).filter((r) => (!tr.unidad || r.doc.u === tr.unidad) && !ajeno.test(r.doc.chapTitle || '') && (pideDem || !DEM.test(norm(r.doc.r || ''))));
+        // Tiene que coincidir alguna palabra con significado («chimenea», «barandilla»), no solo «obra» o «vivienda»
+        const VAC = /^(obra|obras|vivienda|interior|exterior|general|segun|incluso|mediante|sobre|tipo|para|desde|hasta|nuevo|nueva|existente|elementos|trabajos)$/;
+        const sig = norm(tr.buscar).split(' ').filter((x) => x.length >= 5 && !VAC.test(x));
+        const res = cat.index.search(tr.buscar).filter((r) => (!tr.unidad || r.doc.u === tr.unidad) && !ajeno.test(r.doc.chapTitle || '') && (pideDem || !DEM.test(norm(r.doc.r || ''))) && (!sig.length || sig.some((x) => norm(r.doc.r || '').includes(x.slice(0, 5)))));
         if (res.length && res[0].s >= 0.6) d = res[0].doc;
       }
       const nuevo = (fn) => { const antes = new Set(Object.keys(this.g.sel || {})); const w2 = fn(); if (w2 && !antes.has(w2.id)) this.g.sel[w2.id] = { on: false, zonas: [] }; return w2; };

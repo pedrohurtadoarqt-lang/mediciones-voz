@@ -655,6 +655,20 @@
 
   /** Capítulo de la base donde va una partida nueva («Saneamiento» → «RED DE SANEAMIENTO»…), para no repetir capítulos. */
   const CAP_BASE = { 'aparatos sanitarios': 'fontaner', 'fontaneria': 'fontaner', 'saneamiento': 'saneamiento', 'demoliciones': 'demolic', 'seguridad y salud': 'seguridad', 'gestion de residuos': 'demolic', 'electricidad': 'electric', 'pintura': 'pintura', 'solados': 'solado', 'revestimientos': 'revoco', 'albanileria': 'albanil', 'carpinteria interior': 'carpinter', 'otras partidas': '' };
+  /** Capítulo para una partida nueva que no está en la base: el de las partidas parecidas de la base,
+   *  mejor si ese capítulo ya está en la obra; si no, el que corresponde a su tipo de trabajo. Nunca «al final» si se puede evitar. */
+  function capituloPropia(cat, obra, w) {
+    try {
+      if (cat && cat.index && w.label) {
+        const enObra = new Set((obra.partidas || []).map((p) => p.chap));
+        const res = cat.index.search(w.label).filter((r) => r.doc && r.doc.chap && r.s >= 0.3).slice(0, 8);
+        const r = res.find((x) => enObra.has(x.doc.chap)) || res[0];
+        if (r) return { chap: r.doc.chap, chapTitle: r.doc.chapTitle, chapOrder: r.doc.chapOrder };
+      }
+    } catch (e) { /* sin índice: se usa el del tipo de trabajo */ }
+    if (w.capitulo && !/^otras partidas$/i.test(w.capitulo)) { const b = capituloBase(cat, w.capitulo); if (b.chap) return b; }
+    return null;
+  }
   function capituloBase(cat, capitulo) {
     const k = CAP_BASE[norm(capitulo || '')] ?? norm(capitulo || '').split(' ')[0];
     if (!k || !cat || !cat.byCode) return {};
@@ -691,7 +705,7 @@
       let p = obra.partidas.find((x) => x.ref === ref);
       if (!p) {
         p = d ? { ref: d.c, u: d.u, r: d.r, t: d.t, chap: d.chap, chapTitle: d.chapTitle, chapOrder: d.chapOrder, subTitle: d.subTitle }
-          : Object.assign({ ref, propia: true, u: w.u, r: w.label, t: w.label, chap: 'G-' + norm(w.capitulo).replace(/\W+/g, ''), chapTitle: w.capitulo.toUpperCase(), chapOrder: 900 + CAP_ORDEN.indexOf(w.capitulo), subTitle: '' }, capituloBase(cat, w.capitulo));
+          : Object.assign({ ref, propia: true, u: w.u, r: w.label, t: w.label, chap: 'G-' + norm(w.capitulo).replace(/\W+/g, ''), chapTitle: w.capitulo.toUpperCase(), chapOrder: 900 + CAP_ORDEN.indexOf(w.capitulo), subTitle: '' }, capituloPropia(cat, obra, w) || {}, capituloBase(cat, w.capitulo));
         Object.assign(p, { uid: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), lineas: [], creada: Date.now() + obra.partidas.length, guia: true });
         p.orient = /^(paredes|fachada|fachada_bruta)$/.test(w.regla) ? 'V' : /^(suelo|techo|cub_sup|cub_imper|sup_total|pis_vaso)$/.test(w.regla) ? 'H' : orientOf(p);
         obra.partidas.push(p);

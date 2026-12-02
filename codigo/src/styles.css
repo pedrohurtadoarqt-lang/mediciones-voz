@@ -432,3 +432,8 @@ ol.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column;
 .prow { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--line); }
 .prow .pitem { border-bottom: 0; flex: 1; min-width: 0; }
 .prow .pdel { flex: none; color: var(--ded, #b91c1c); }
+.volverlista { align-self: flex-start; }
+.ordbar { margin: 4px 0 8px; }
+.pmov { display: flex; gap: 4px; flex: none; }
+.pmov .iconbtn { font-size: 13px; }
+.capmov { gap: 6px; flex-wrap: wrap; margin: 6px 0; }
