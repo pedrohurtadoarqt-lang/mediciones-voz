@@ -415,7 +415,7 @@
     aiReady: () => S.settings.ia !== false && !!(window.Cloud && Cloud.user) && navigator.onLine !== false,
     ai: (ctx) => Cloud.ai(ctx),
     agent: (ctx) => Cloud.agent(ctx),
-    conversa: (ctx) => Cloud.conversa(ctx),
+    conversa: (ctx) => Cloud.conversa(ctx).then((r) => { iaLog(ctx.frase, r && r.result); return r; }),
     esAdmin: () => !!(window.Cloud && Cloud.isAdmin),
     historial: () => S.log.filter((m) => !/^(Tomando nota|Sigo con ello|Pensando|Lo consulto|\(IA:)/.test(m.text || '')).slice(-10).map((m) => ({ who: m.who === 'user' ? 'user' : 'app', text: String(m.text || '').slice(0, 400) })),
     history: () => S.log.filter((m) => !m.svg).slice(-6),
@@ -454,6 +454,14 @@
    * Diálogo: salida de voz y bocadillos
    * ============================================================ */
   /** Registro de la conversación guardado en la obra (para revisar fallos). */
+  /** Lo que respondió la IA (compacto), para poder reproducir los fallos reales como pruebas. */
+  function iaLog(frase, res) {
+    if (!S.obra || !res) return;
+    const lg = S.obra.iaLog || (S.obra.iaLog = []);
+    const corta = (o) => JSON.stringify(o, (k, v) => (v === '' || v === null || (Array.isArray(v) && !v.length) || v === false ? undefined : v));
+    lg.push({ t: new Date().toISOString(), frase: String(frase || '').slice(0, 600), ia: corta(res).slice(0, 4000) });
+    if (lg.length > 300) lg.splice(0, lg.length - 300);
+  }
   function logObra(who, text) {
     if (!S.obra) return;
     const lg = S.obra.registro || (S.obra.registro = []);
@@ -1564,6 +1572,7 @@
       const C = dialog.conversa, ctx = C.contexto('');
       const r = await Cloud.visita({ modo: 'procesar', correccion: true, transcripcion: txt, zonas: ctx.zonas, trabajos: ctx.trabajos.map((w) => ({ id: w.id, label: w.label, zonas: w.zonas })), partidas: ctx.partidas || [], obra_id: o.id });
       if (!r || !r.result) throw new Error((r && r.error) || 'sin respuesta');
+      iaLog('NOTA DE CORRECCIÓN: ' + txt, r.result);
       c.aplicada = Date.now(); S.vProcesando = false; progFin('vproc'); saveObra();
       S.view = 'obra'; render();
       C.aplicarCorreccion(r.result, txt);
@@ -1585,6 +1594,7 @@
       const ctx = C ? C.contexto('') : { zonas: [] };
       const r = await Cloud.visita({ modo: 'procesar', transcripcion: txt, zonas: ctx.zonas, obra_id: o.id });
       if (!r || !r.result) throw new Error((r && r.error) || 'sin respuesta');
+      iaLog('VISITA: ' + txt.slice(0, 400), r.result);
       const res = C.aplicarVisita(r.result, txt);
       v.procesada = Date.now(); S.vProcesando = false; progFin('vproc'); saveObra();
       S.view = 'obra'; render();
@@ -2102,7 +2112,8 @@
     const o = S.obra || S.obras[0]; if (!o) return toast('No hay obra abierta.');
     const lines = (o.registro || []).map((r) => r.t.replace('T', ' ').slice(0, 19) + ' | ' + (r.who === 'user' ? 'OÍDO' : 'APP ') + ' | ' + (r.est || '-') + ' | ' + (r.partida || '-') + ' | ' + r.text);
     if (!lines.length) return toast('Todavía no hay conversación registrada en esta obra.');
-    await saveFile('registro-' + o.titulo.replace(/[^\wáéíóúñÁÉÍÓÚÑ-]+/g, '_').slice(0, 40) + '.txt', new Blob(['Registro de conversación · ' + o.titulo + '\n\n' + lines.join('\n') + '\n'], { type: 'text/plain' }));
+    const ia = (o.iaLog || []).map((r) => r.t.replace('T', ' ').slice(0, 19) + ' | ' + r.frase + '\n    → ' + r.ia);
+    await saveFile('registro-' + o.titulo.replace(/[^\wáéíóúñÁÉÍÓÚÑ-]+/g, '_').slice(0, 40) + '.txt', new Blob(['Registro de conversación · ' + o.titulo + '\n\n' + lines.join('\n') + '\n' + (ia.length ? '\n\n=== Detalle técnico (respuestas de la IA, para revisar fallos) ===\n' + ia.join('\n') + '\n' : '')], { type: 'text/plain' }));
   }
   function confirmSheet(msg, okLabel, fn) {
     sheet('<h2>' + esc(msg) + '</h2><div class="row"><button class="btn danger" id="cfok">' + esc(okLabel) + '</button><button class="btn" data-a="closesheet">Cancelar</button></div>');

@@ -864,7 +864,9 @@
     }
     /** Partidas de la medición con su número y los trabajos que las generan (para que la IA sepa qué es «la 1.02»). */
     partidasCtx() {
-      return (this.obra.partidas || []).filter((p) => p.lineas.length).slice(0, 120).map((p) => ({ num: p.codigo, cap: (p.codigo || '').slice(0, 2) + ' ' + (p.chapTitle || ''), codigo: p.ref || '', r: (p.r || '').slice(0, 90), ids: [...new Set(p.lineas.map((l) => String(l.guia || '').split('|')[0]).filter(Boolean))] }));
+      E.obraChapters(this.obra);
+      return (this.obra.partidas || []).filter((p) => p.lineas.length).slice(0, 120).map((p) => ({ num: p.codigo, cap: (p.codigo || '').slice(0, 2) + ' ' + (p.chapTitle || ''), codigo: p.ref || '', r: (p.r || '').slice(0, 90), u: p.u, total: E.totalOf(p),
+        lineas: p.lineas.slice(0, 12).map((l, i) => ({ n: i + 1, com: [l.est, l.com].filter(Boolean).join(' - ').slice(0, 60), uds: l.uds ?? null, l: l.l ?? null, a: l.a ?? null, h: l.h ?? null, parcial: E.parcial(l) })), ids: [...new Set(p.lineas.map((l) => String(l.guia || '').split('|')[0]).filter(Boolean))] }));
     }
     /** Partidas nombradas por su número en la frase («quita la partida 1.02», «la 03.04 sobra»). */
     partidasNombradas(text) {
@@ -874,6 +876,91 @@
       const re = /\b(?:partidas?|la|las|y)\s+(?:numero\s+|n\s+)?(\d{1,2})\s*(?:[.,]|punto|coma)?\s*(\d{1,2})\b/g; let m;
       while ((m = re.exec(t))) { const cod = pad(m[1]) + '.' + pad(m[2]); const p = this.obra.partidas.find((x) => x.codigo === cod); if (p && !out.includes(p)) out.push(p); }
       return out;
+    }
+    /** Foto de la medición para comparar antes/después: nº, código, total, capítulo y nº de líneas de cada partida. */
+    fotoMedicion() {
+      try { E.obraChapters(this.obra); } catch (e) { /* sin partidas */ }
+      const m = new Map();
+      (this.obra.partidas || []).filter((p) => p.lineas.length).forEach((p) => m.set(p.uid, { num: p.codigo, ref: p.ref, r: p.r, u: p.u, total: E.totalOf(p), chap: p.chapTitle, n: p.lineas.length }));
+      return m;
+    }
+    /** Lo que ha cambiado entre dos fotos, dicho en corto («quito 02.03 (pintura…)», «03.01: 12,00 → 9,60 m²»). */
+    diferencias(a, b) {
+      const out = [], u = (x) => (x === 'm2' ? 'm²' : x === 'm3' ? 'm³' : x);
+      const nombre = (x) => { const t = x.r.replace(/\s*\(.*?\)\s*$/, '').toLowerCase(); return t.length <= 70 ? t : t.slice(0, 70).replace(/[\s,]+\S*$/, '') + '…'; };
+      const A = [...a.values()], B = [...b.values()];
+      const porRefB = new Map(B.map((y) => [y.ref, y])), refsA = new Set(A.map((x) => x.ref));
+      const quitadas = [], nuevas = B.filter((y) => !refsA.has(y.ref));
+      A.forEach((x) => {
+        const y = porRefB.get(x.ref);
+        if (!y) { quitadas.push(x); return; }
+        if (y.chap !== x.chap) out.push(nombre(y) + ' pasa al capítulo ' + String(y.chap || '').toLowerCase());
+        if (Math.abs(y.total - x.total) > 0.005) out.push(y.num + ' (' + nombre(y) + '): ' + fmt(x.total) + ' → ' + fmt(y.total) + ' ' + u(y.u));
+      });
+      quitadas.forEach((x) => {
+        const k = nuevas.findIndex((y) => y.u === x.u && (y.num === x.num || Math.abs(y.total - x.total) < 0.01));
+        if (k >= 0) { const y = nuevas.splice(k, 1)[0]; out.push(x.num + ' «' + nombre(x) + '» cambia a «' + nombre(y) + '»'); }
+        else out.push('quito ' + x.num + ' (' + nombre(x) + ')');
+      });
+      nuevas.forEach((y) => out.push('añado ' + y.num + ' (' + nombre(y) + ', ' + fmt(y.total) + ' ' + u(y.u) + ')'));
+      return out.slice(0, 12);
+    }
+    /** Órdenes concretas sobre la medición (las da la IA al corregir): se aplican tal cual y quedan guardadas para los recálculos. */
+    aplicarOps(ops) {
+      const o = this.obra, fallos = [], aj = o.ajustes || (o.ajustes = { lineas: {}, sustituir: {} });
+      aj.lineas = aj.lineas || {}; aj.sustituir = aj.sustituir || {};
+      E.obraChapters(o);
+      const P = (num) => { const k = String(num || '').trim().replace(/^(\d)\./, '0$1.').replace(/\.(\d)$/, '.0$1'); return o.partidas.find((p) => p.codigo === k && p.lineas.length); };
+      const quitar = [];
+      let regen = false;
+      ops.forEach((op) => {
+        const p = op.num ? P(op.num) : null;
+        if (op.op !== 'anadir_partida' && !p) { fallos.push('no encuentro la partida ' + (op.num || '(sin número)')); return; }
+        const L = p && op.linea ? p.lineas[op.linea - 1] : null;
+        switch (op.op) {
+          case 'quitar_partida': quitar.push(p); break;
+          case 'mover_partida': {
+            if (op.capitulo_nuevo) { this.moverPartida(p, null, op.capitulo_nuevo); break; }
+            const c = E.obraChapters(o).find((x) => x.codigo === String(op.capitulo).padStart(2, '0')) || this.capituloNombrado('capitulo ' + op.capitulo);
+            if (!c) { fallos.push('no encuentro el capítulo ' + op.capitulo); break; }
+            this.moverPartida(p, c); break;
+          }
+          case 'cambiar_partida': {
+            const cat = this.dlg.cat; const sig = norm(op.buscar).split(' ').filter((x) => x.length >= 5).map((x) => E.stem(x));
+            const res = cat && cat.index ? cat.index.search(op.buscar).filter((r) => r.doc.u === p.u && r.doc.c !== p.ref && sig.some((x) => norm(r.doc.r).split(/\W+/).map((y) => E.stem(y)).includes(x))) : [];
+            if (!res.length) { fallos.push('no encuentro en la base «' + op.buscar + '» en ' + p.u); break; }
+            aj.sustituir[p.ref] = res[0].doc.c; regen = true; break;
+          }
+          case 'editar_linea': case 'quitar_linea': {
+            if (!L) { fallos.push('la partida ' + p.codigo + ' no tiene línea ' + op.linea); break; }
+            if (op.op === 'quitar_linea') { if (L.guia) aj.lineas[L.guia] = { quitada: true }; else p.lineas.splice(op.linea - 1, 1); regen = true; break; }
+            const c = {}; if (op.comentario) c.com = op.comentario; ['uds', 'largo', 'ancho', 'alto'].forEach((k, i) => { if (op[k] != null) c[['uds', 'l', 'a', 'h'][i]] = op[k]; });
+            if (!Object.keys(c).length) { fallos.push('no me has dicho qué cambiar en la línea ' + op.linea + ' de ' + p.codigo); break; }
+            if (L.guia) aj.lineas[L.guia] = Object.assign({}, aj.lineas[L.guia], c); else Object.assign(L, c);
+            regen = true; break;
+          }
+          case 'sin_deducciones': p.lineas.forEach((l) => { if ((l.uds || 0) < 0) { if (l.guia) aj.lineas[l.guia] = { quitada: true }; } }); p.lineas = p.lineas.filter((l) => !((l.uds || 0) < 0 && !l.guia)); regen = true; break;
+          case 'anadir_linea': {
+            if (op.uds == null && op.largo == null && op.ancho == null && op.alto == null) { fallos.push('faltan las medidas de la línea nueva de ' + p.codigo); break; }
+            p.lineas.push({ id: p.lineas.reduce((m, l) => Math.max(m, l.id || 0), 0) + 1, est: '', com: op.comentario || 'Añadida', uds: op.uds ?? 1, l: op.largo ?? null, a: op.ancho ?? null, h: op.alto ?? null, guia: 'manual|' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5) });
+            regen = true; break;
+          }
+          case 'anadir_partida': {
+            if (!op.buscar) { fallos.push('no sé qué partida añadir'); break; }
+            const r = this.aplicarTrabajo({ id: '', codigo: '', buscar: op.buscar, unidad: op.unidad || '', ambito: '', zonas: op.zona ? [op.zona] : [], quitar: false, medidas: (op.uds != null || op.largo != null || op.ancho != null || op.alto != null) ? [{ zona: op.zona || '', comentario: op.comentario || '', uds: op.uds, largo: op.largo, ancho: op.ancho, alto: op.alto }] : [] });
+            if (!r) { fallos.push('no encuentro «' + op.buscar + '» en la base ni en lo que has dicho'); break; }
+            regen = true;
+            if (op.capitulo) this._moverTras = { ref: r.w.c || '', label: r.w.label, capitulo: op.capitulo };
+            break;
+          }
+          default: fallos.push('orden desconocida ' + op.op);
+        }
+      });
+      if (quitar.length) this.quitarPartidas(quitar);
+      if (regen) this.regenerar();
+      if (this._moverTras) { const t = this._moverTras; this._moverTras = null; const p = o.partidas.find((x) => (t.ref && x.ref === t.ref) || x.r === t.label); const c = p && E.obraChapters(o).find((x) => x.codigo === String(t.capitulo).padStart(2, '0')); if (p && c) this.moverPartida(p, c); }
+      this.save();
+      return { fallos };
     }
     /** Capítulo nombrado por su número («capítulo 5», «capítulo cinco») o por su nombre («el de pinturas»). */
     capituloNombrado(frase) {
@@ -1015,8 +1102,10 @@
       }
       if (out.accion === 'guiado') { g.cLibre = false; return this.siguiente('Vale, te pregunto yo.'); }
       if (out.accion === 'pausa') { this.io.pause && this.io.pause(); return; }
-      const hay = (out.zonas || []).length || (out.trabajos || []).length || out.contenedores || out.seguridad_pct;
+      const hay = (out.zonas || []).length || (out.trabajos || []).length || (out.ops || []).length || out.contenedores || out.seguridad_pct;
       if (hay) this.snapshot();
+      const fotoAntes = this.fotoMedicion();
+      const resOps = (out.ops || []).length ? this.aplicarOps(out.ops) : null;
       this.textoN = norm(text || ''); this.textoOrig = text || ''; this.textoRef = /(igual|mismo|misma|como el|como la|que el|que la)\b/.test(this.textoN);
       try { this.nums = this.textoLargo ? [] : G.numeros ? G.numeros(text || '') : []; } catch (e) { this.nums = []; }
       const antes = new Set(Object.entries(G.seleccion(this.obra)).filter(([, v]) => v.on).map(([k]) => k));
@@ -1096,9 +1185,19 @@
       g.contenedoresOk = g.contenedoresOk || false;
       const r = hay || out.accion === 'generar' ? this.regenerar() : null;
       if (this.sketch && this.sketch.planta && this.io.sketch) this.io.sketch(plantaSVG(this.sketch.planta), 'Planta ' + this.sketch.nombre);
+      // Lo que ha cambiado de verdad en la medición (no lo que dice la IA que ha hecho)
+      const cambios = this.diferencias(fotoAntes, this.fotoMedicion());
+      if (resOps) {
+        if (cambios.length) frases.push('Hecho: ' + cambios.join('; ') + '.');
+        if (resOps.fallos.length) frases.push('No he podido: ' + resOps.fallos.join('; ') + '.');
+        if (!cambios.length && !resOps.fallos.length) frases.push('No ha cambiado nada en la medición.');
+      }
       // Lo que dice: lo anotado (fiable, sale de los datos) + el mensaje de la IA + su pregunta
       let txt = frases.join(' ');
-      const msg = (out.mensaje || '').trim();
+      let msg = (out.mensaje || '').trim();
+      if (resOps) msg = ''; // con órdenes sobre la medición, manda lo comprobado
+      // La IA dice que ha hecho algo y la medición no ha cambiado: se dice la verdad
+      if (msg && !cambios.length && /\b(he (quitado|cambiado|movido|corregido|eliminado|sustituido|puesto|a[nñ]adido)|ya est[aá]|hecho|listo|quito|cambio|muevo|corrijo)\b/i.test(msg) && !frases.length) msg = 'No ha cambiado nada en la medición. Dime el número de la partida y qué hay que cambiar.';
       if (msg && (!txt || !/\d/.test(msg))) txt = (txt ? txt + ' ' : '') + msg;
       // Si preguntaba algo y la IA no ha contestado, contesta la app con lo anotado
       if (!hay && !msg && !(out.pregunta || '').trim() && /^(y )?(como|cuanto|cuantos|cuantas|que|cuales|donde|dime)\b/.test(this.textoN)) return this.responderConsulta(text, this.textoN);

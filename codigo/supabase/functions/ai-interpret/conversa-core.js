@@ -57,6 +57,10 @@
     properties: {
       zonas: { type: 'array', items: ZONA },
       trabajos: { type: 'array', items: TRABAJO },
+      ops: { type: 'array', items: { type: 'object', properties: {
+        op: { type: 'string', enum: ['quitar_partida', 'mover_partida', 'cambiar_partida', 'editar_linea', 'quitar_linea', 'anadir_linea', 'sin_deducciones', 'anadir_partida'] },
+        num: { type: 'string' }, linea: NUM, capitulo: { type: 'string' }, capitulo_nuevo: { type: 'string' }, buscar: { type: 'string' }, unidad: { type: 'string' },
+        zona: { type: 'string' }, comentario: { type: 'string' }, uds: NUM, largo: NUM, ancho: NUM, alto: NUM }, required: ['op'], additionalProperties: false } },
       contenedores: NUM,
       seguridad_pct: NUM,
       accion: { type: 'string', enum: ['', 'generar', 'deshacer', 'guiado', 'pausa'] },
@@ -105,6 +109,9 @@
       '- USA SIEMPRE el "id" del catálogo cuando haya uno parecido; "buscar" solo para lo que de verdad no está. Equivalencias: «levantar/quitar el suelo de baldosa» = dem_gres; «picar el yeso/guarnecido» = dem_yeso; «quitar el falso techo» = dem_ftecho; «falso techo nuevo» = alb_ft_pyl; «dar yeso / guarnecido nuevo» = rev_yeso; «embaldosar / poner baldosa / solado nuevo» = sol_gres; «pintar» = pin_par y pin_tec.',
       '- Cada material de suelo tiene su demolición: baldosa cerámica/gres = dem_gres, baldosa hidráulica = dem_hidraulica, terrazo = dem_terrazo, tarima = dem_tarima, laminado = dem_laminado. Si corrige el material de lo que se quita («no es gres, es baldosa hidráulica»), cambia la DEMOLICIÓN (quitar la anterior y poner la del material correcto); nunca la cambies por un solado nuevo. «Puente de unión» en paredes = rev_puente.',
       '- «Rehacerlo todo nuevo / reponerlo todo» después de unas demoliciones = añade el trabajo nuevo de cada cosa demolida (falso techo nuevo, yeso nuevo, solado nuevo…).',
+      'CORRECCIONES SOBRE LA MEDICIÓN («ops»): cuando el usuario corrige lo que ya está en la MEDICIÓN (partidas, líneas, capítulos), responde con "ops", órdenes sobre las partidas por su número («num», p. ej. "03.02") y sus líneas («linea» = nº de línea 1, 2…):',
+      '  quitar_partida {num} · mover_partida {num, capitulo:"04"} o {num, capitulo_nuevo:"TRABAJOS PREVIOS"} · cambiar_partida {num, buscar:"lo que debe ser"} (misma unidad; p. ej. «no es parquet, es laminado») · editar_linea {num, linea, comentario?, uds?, largo?, ancho?, alto?} (solo los campos que cambian) · quitar_linea {num, linea} · anadir_linea {num, comentario, uds, largo, ancho, alto} · sin_deducciones {num} (no descontar huecos en esa partida) · anadir_partida {buscar, unidad, zona, comentario, uds, largo, ancho, alto, capitulo?}.',
+      '  Reglas de las correcciones: haz EXACTAMENTE lo que pide, nada más; no inventes partidas, demoliciones ni medidas que no haya dicho; no preguntes si está claro (no dudes); si de verdad no sabes a qué partida se refiere, no hagas nada y en "pregunta" pide el número de partida. En "mensaje" no digas que has hecho algo: la app comprueba y dice lo que ha cambiado. Para cambios de la estancia (medidas, altura, huecos), usa "zonas" como siempre.',
       '- NUNCA añadas una demolición que no se haya dicho. Colocar un suelo, alicatado, falso techo o revestimiento nuevo NO implica quitar el existente (muchas veces se coloca encima). Solo hay demolición si dice quitar, levantar, picar, arrancar, retirar o demoler ese elemento. Si no sabes de qué es lo que se quita, pregúntalo; no lo supongas.',
       '- NUNCA mandes "quitar" de un trabajo salvo que el usuario diga claramente que ese trabajo no se hace o que lo cambia por otro. Si repite trabajos ya anotados, no los quites ni los dupliques: solo añade los que falten.',
       '- No inventes trabajos: anota solo lo que el usuario ha dicho. Si te pide «anota los trabajos que te he dicho», búscalos en la CONVERSACIÓN y anota los que falten en TRABAJOS ANOTADOS, sin añadir otros. «El suelo» sin más NO es tarima: si no dice de qué es, es el pavimento existente (baldosa).',
@@ -152,7 +159,7 @@
       ctx.zona ? 'ZONA EN CURSO: ' + ctx.zona : '',
       'TOMA ACTUAL (ref | ámbito | nombre | datos):\n' + (zs || '(nada todavía)'),
       'TRABAJOS ANOTADOS (id | trabajo | zonas):\n' + (ws || '(ninguno)'),
-      (ctx.partidas || []).length ? 'PARTIDAS DE LA MEDICIÓN (nº | capítulo | código | resumen | ids de los trabajos que la generan). Si pide quitar una partida por su número o su nombre, o dice que sobra, está duplicada o es inventada, manda esos ids con "quitar": true. Para quitar un capítulo entero, quita los ids de todas sus partidas. Mover partidas de capítulo lo hace la app sola: no digas que no se puede.\n' + ctx.partidas.map((p) => p.num + ' | ' + (p.cap || '') + ' | ' + p.codigo + ' | ' + p.r + ' | ' + (p.ids || []).join(', ')).join('\n') : '',
+      (ctx.partidas || []).length ? 'MEDICIÓN ACTUAL (nº | capítulo | código | resumen | unidad | total | ids de los trabajos que la generan; debajo, sus líneas: nº. comentario · uds × largo × ancho × alto = parcial). Si pide quitar una partida o un capítulo, moverla, cambiarla o corregir una línea, usa "ops". Mover partidas de capítulo lo hace la app: no digas que no se puede.\n' + ctx.partidas.map((p) => p.num + ' | ' + (p.cap || '') + ' | ' + p.codigo + ' | ' + p.r + ' | ' + (p.u || '') + ' | ' + (p.total != null ? p.total : '') + ' | ' + (p.ids || []).join(', ') + (p.lineas || []).map((l) => '\n   ' + l.n + '. ' + (l.com || '-') + ' · ' + [l.uds, l.l, l.a, l.h].map((v) => (v == null ? '' : v)).join(' × ') + ' = ' + l.parcial).join('')).join('\n') : '',
       ctx.faltan && ctx.faltan.length ? 'FALTA PARA MEDIR:\n- ' + ctx.faltan.join('\n- ') : 'FALTA PARA MEDIR: nada',
       ctx.esperando ? 'LA APP ACABA DE PREGUNTAR: ' + ctx.esperando : '',
       ctx.guiado ? 'MODO GUIADO: la app va preguntando paso a paso. Lo normal es que la frase conteste a esa pregunta: anótalo en esa zona (si dice que no hay puertas ni ventanas, "huecos_modo": "reemplazar" con "huecos" vacío). Pero anota TAMBIÉN todo lo demás que diga, aunque sea de otra zona o de más adelante. Deja "pregunta" vacía (la app pregunta lo siguiente) salvo que algo sea ambiguo de verdad.' : '',
@@ -190,6 +197,7 @@
       o.faldones = arr(o.faldones).map((f) => ({ nombre: str(f && f.nombre), largo: numOk(f && f.largo), ancho: numOk(f && f.ancho) })).filter((f) => f.largo && f.ancho);
       return o;
     });
+    out.ops = arr(out.ops).filter((o) => o && typeof o === 'object' && typeof o.op === 'string').map((o) => ({ op: str(o.op), num: str(o.num).replace(',', '.'), linea: numOk(o.linea), capitulo: str(o.capitulo), capitulo_nuevo: str(o.capitulo_nuevo), buscar: str(o.buscar), unidad: str(o.unidad), zona: str(o.zona), comentario: str(o.comentario), uds: numOk(o.uds), largo: numOk(o.largo), ancho: numOk(o.ancho), alto: numOk(o.alto) })).slice(0, 40);
     out.trabajos = arr(out.trabajos).filter((w) => w && typeof w === 'object').map((w) => {
       const o = Object.assign({}, TV, w);
       ['id', 'codigo', 'buscar', 'unidad', 'ambito'].forEach((k) => { o[k] = str(o[k]); });

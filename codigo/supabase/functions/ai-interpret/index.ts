@@ -78,6 +78,10 @@ function saneaConversa(b: any) {
     zonas: (Array.isArray(b?.zonas) ? b.zonas.slice(0, 60) : []).map((z: any) => ({ ref: s(z?.ref, 20), ambito: s(z?.ambito, 20), nombre: s(z?.nombre, 60), datos: s(z?.datos, 400) })),
     trabajos: (Array.isArray(b?.trabajos) ? b.trabajos.slice(0, 80) : []).map((w: any) => ({ id: s(w?.id, 60), codigo: s(w?.codigo, 40), label: s(w?.label, 200), zonas: (Array.isArray(w?.zonas) ? w.zonas.slice(0, 30) : []).map((x: unknown) => s(x, 60)) })),
     faltan: (Array.isArray(b?.faltan) ? b.faltan.slice(0, 10) : []).map((x: unknown) => s(x, 200)),
+    // La medición actual con sus líneas: sin esto la IA no puede corregir «la 3.02» ni moverla de capítulo
+    partidas: (Array.isArray(b?.partidas) ? b.partidas.slice(0, 120) : []).map((p: any) => ({ num: s(p?.num, 10), cap: s(p?.cap, 80), codigo: s(p?.codigo, 30), r: s(p?.r, 120), u: s(p?.u, 6), total: typeof p?.total === 'number' ? p.total : null,
+      ids: (Array.isArray(p?.ids) ? p.ids.slice(0, 10) : []).map((x: unknown) => s(x, 60)),
+      lineas: (Array.isArray(p?.lineas) ? p.lineas.slice(0, 12) : []).map((l: any) => ({ n: +l?.n || 0, com: s(l?.com, 60), uds: typeof l?.uds === 'number' ? l.uds : null, l: typeof l?.l === 'number' ? l.l : null, a: typeof l?.a === 'number' ? l.a : null, h: typeof l?.h === 'number' ? l.h : null, parcial: typeof l?.parcial === 'number' ? l.parcial : null })) })),
     historial: Array.isArray(b?.historial) ? b.historial.slice(-10).map((m: any) => ({ who: m?.who === 'user' ? 'user' : 'app', text: s(m?.text, 400) })) : [],
     candidatas: (Array.isArray(b?.candidatas) ? b.candidatas.slice(0, 30) : []).map((d: any) => ({ c: s(d?.c, 40), u: s(d?.u, 8), r: s(d?.r, 300) })).filter((d: any) => d.c && d.r)
   };
@@ -87,7 +91,7 @@ async function conversaClaude(ctx: any): Promise<{ out: any; tin: number; tout: 
   try {
     const r = await anthropic.messages.create({
       model: CLAUDE_MODEL,
-      max_tokens: 2500,
+      max_tokens: 4000,
       thinking: { type: 'disabled' },
       system: [{ type: 'text', text: CONV_SYSTEM, cache_control: { type: 'ephemeral' } }],
       // Respuesta en JSON compacto (solo los campos con valor); sin esquema estricto, que era demasiado grande

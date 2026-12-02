@@ -656,6 +656,22 @@
 
   /** Capítulo de la base donde va una partida nueva («Saneamiento» → «RED DE SANEAMIENTO»…), para no repetir capítulos. */
   const CAP_BASE = { 'aparatos sanitarios': 'fontaner', 'fontaneria': 'fontaner', 'saneamiento': 'saneamiento', 'demoliciones': 'demolic', 'seguridad y salud': 'seguridad', 'gestion de residuos': 'demolic', 'electricidad': 'electric', 'pintura': 'pintura', 'solados': 'solado', 'revestimientos': 'revoco', 'albanileria': 'albanil', 'carpinteria interior': 'carpinter', 'otras partidas': '' };
+  /** Correcciones hechas sobre la medición (líneas cambiadas o quitadas, partidas sustituidas). Se guardan aparte
+   *  y se vuelven a aplicar en cada recálculo, para que lo corregido no se pierda. */
+  function aplicarAjustes(obra, cat) {
+    const aj = obra.ajustes; if (!aj) return;
+    const L = aj.lineas || {}, SU = aj.sustituir || {};
+    obra.partidas.forEach((p) => {
+      if (SU[p.ref] && cat && cat.byCode) {
+        const d = cat.byCode.get(SU[p.ref]);
+        if (d && d.u === p.u) Object.assign(p, { ref: d.c, r: d.r, t: d.t, chap: d.chap, chapTitle: d.chapTitle, chapOrder: d.chapOrder, subTitle: d.subTitle, propia: false });
+      }
+      if (!p.lineas.length) return;
+      p.lineas = p.lineas.filter((l) => !(l.guia && L[l.guia] && L[l.guia].quitada));
+      p.lineas.forEach((l) => { const o = l.guia && L[l.guia]; if (o && !o.quitada) Object.assign(l, o, { corregida: true }); });
+    });
+    obra.partidas = obra.partidas.filter((p) => !(p.guia && !p.lineas.length));
+  }
   /** Capítulo para una partida nueva que no está en la base: el de las partidas parecidas de la base,
    *  mejor si ese capítulo ya está en la obra; si no, el que corresponde a su tipo de trabajo. Nunca «al final» si se puede evitar. */
   function capituloPropia(cat, obra, w) {
@@ -748,6 +764,7 @@
       }
     }
     if (sel.gen_residuos && sel.gen_residuos.on && !(obra.guia || {}).contenedoresOk) preguntas.push({ wid: 'gen_residuos', zid: 'obra', residuos: true });
+    aplicarAjustes(obra, cat);
     E.obraChapters(obra);
     return { partidas: tocadas.size, lineas: nl, preguntas };
   }
