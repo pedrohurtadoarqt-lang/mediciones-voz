@@ -428,3 +428,7 @@ ol.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column;
 .iniciobtn .ib-t { flex: 1; }
 .iniciobtn .ib-n { font-size: 1.3rem; font-weight: 800; color: var(--accent); }
 .filtros { margin: 4px 0 12px; }
+/* Resumen: eliminar partida */
+.prow { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--line); }
+.prow .pitem { border-bottom: 0; flex: 1; min-width: 0; }
+.prow .pdel { flex: none; color: var(--ded, #b91c1c); }

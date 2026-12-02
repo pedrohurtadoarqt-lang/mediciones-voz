@@ -53,8 +53,9 @@ function usuarioVisita(ctx: any) {
       '«' + ctx.transcripcion + '»',
       'TOMA ACTUAL (ref | ámbito | nombre | datos):\n' + (zs || '(nada)'),
       'TRABAJOS ANOTADOS (id | trabajo | zonas):\n' + (ws || '(ninguno)'),
+      'PARTIDAS DE LA MEDICIÓN (nº | código | resumen | ids de los trabajos que la generan):\n' + ((ctx.partidas || []).map((p: any) => p.num + ' | ' + p.codigo + ' | ' + p.r + ' | ' + (p.ids || []).join(', ')).join('\n') || '(ninguna)'),
       'INSTRUCCIONES PARA LA CORRECCIÓN: devuelve SOLO los cambios que pide. Para cambiar medidas o datos de una zona, mándala con su ref y los datos nuevos (si cambian las puertas o ventanas, todas con "huecos_modo": "reemplazar"). ' +
-      'Para quitar un trabajo, mándalo con su id y "quitar": true (con "zonas" si solo se quita en algunas). Para añadir, como siempre. Si pide borrar una zona entera, "borrar": true. No repitas lo que no cambia. ' +
+      'Para quitar un trabajo, mándalo con su id y "quitar": true (con "zonas" si solo se quita en algunas). Si nombra una PARTIDA por su número («la 1.02») o por su nombre, o dice que sobra, está duplicada o es inventada, quita TODOS los ids de esa partida. Para añadir, como siempre. Si pide borrar una zona entera, "borrar": true. No repitas lo que no cambia. ' +
       'Deja "pregunta" vacía. En "mensaje", una frase con lo que NO has podido entender, si hay algo.'
     ].join('\n\n');
   }
@@ -189,6 +190,7 @@ Deno.serve(async (req) => {
       transcripcion: s(b.transcripcion, 80000),
       zonas: (Array.isArray(b.zonas) ? b.zonas.slice(0, 80) : []).map((z: any) => ({ ref: s(z?.ref, 20), ambito: s(z?.ambito, 20), nombre: s(z?.nombre, 60), datos: s(z?.datos, 400) })),
       trabajos: (Array.isArray(b.trabajos) ? b.trabajos.slice(0, 150) : []).map((w: any) => ({ id: s(w?.id, 60), label: s(w?.label, 200), zonas: (Array.isArray(w?.zonas) ? w.zonas.slice(0, 40) : []).map((x: unknown) => s(x, 60)) })),
+      partidas: (Array.isArray(b.partidas) ? b.partidas.slice(0, 150) : []).map((p: any) => ({ num: s(p?.num, 10), codigo: s(p?.codigo, 30), r: s(p?.r, 120), ids: (Array.isArray(p?.ids) ? p.ids.slice(0, 10) : []).map((x: unknown) => s(x, 60)) })),
       correccion: b.correccion === true
     };
     if (!ctx.transcripcion.trim()) return new Response(JSON.stringify({ error: 'La transcripción está vacía' }), { status: 400, headers: h });

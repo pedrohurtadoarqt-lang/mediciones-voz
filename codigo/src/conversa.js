@@ -71,6 +71,7 @@
       if (/^(modo guiado clasico|asistente clasico|sin ia)\b/.test(n)) return this.aGuiado();
       if (this.guiado && this.atajo(text, n) !== false) return;
       if (/^(elegir trabajos|elige trabajos|ver trabajos|pantalla de trabajos|ver los trabajos)\b/.test(n) && this.toma.zonas.length) { this.io.trabajos && this.io.trabajos(true); return this.ask('Aquí tienes los trabajos anotados. Puedes marcar o desmarcar los que quieras y seguir hablando.', this.chips()); }
+      const qn = this.quitarNombradas(text); if (qn) return this.siguiente(qn, { avanza: true });
       if (this.esConsulta(n)) return this.responderConsulta(text, n);
       // Exportar, compartir, correo: los atiende el motor
       if (/\b(exporta|exportar|pdf|excel|bc3|comparte|compartir|correo|envia|enviame)\b/.test(n) && !/\b(hay|tiene|pared|suelo|techo)\b/.test(n)) return false;
@@ -208,7 +209,15 @@
     /** Nota de corrección grabada tras revisar las mediciones: se aplican solo los cambios. */
     aplicarCorreccion(out, texto) {
       this.textoLargo = true;
-      try { this.obra.modo = 'conversa'; this.g.cLibre = false; this.g.cFin = false; this.g.cPaso = null; return this.aplicar(out, texto); }
+      try {
+        this.obra.modo = 'conversa'; this.g.cLibre = false; this.g.cFin = false; this.g.cPaso = null;
+        // Las partidas que se nombran por su número se quitan aquí mismo (la IA no siempre sabe qué número es cada una)
+        (String(texto || '').split(/(?<=[.;!?])\s+|\n+/)).forEach((fr) => { const q = this.quitarNombradas(fr); if (q) this._quitadasNota = (this._quitadasNota ? this._quitadasNota + ' ' : '') + q; });
+        const nota = this._quitadasNota || ''; this._quitadasNota = '';
+        const r = this.aplicar(out, texto);
+        if (nota && this.io && this.io.note) this.io.note(nota);
+        return r;
+      }
       finally { this.textoLargo = false; }
     }
     /** Pregunta lo siguiente que falta (o genera, si se ha pedido terminar). */
@@ -456,7 +465,7 @@
         obra_id: this.obra.id, frase: text.slice(0, 600),
         zona: g.cZona ? ((this.toma.zonas.find((z) => z.id === g.cZona) || {}).nombre || '') : '',
         zonas: this.toma.zonas.map((z) => ({ ref: z.id, ambito: z.ambito, nombre: z.nombre, datos: this.datosZona(z) })),
-        trabajos, faltan: this.faltan(), esperando: this.guiado && g.cPaso ? g.cPaso.texto + (g.cPaso.zid ? ' [zona: ' + ((this.toma.zonas.find((z) => z.id === g.cPaso.zid) || {}).nombre || '') + ']' : '') : (g.cPregunta || ''), guiado: this.guiado, historial: log, candidatas
+        trabajos, partidas: this.partidasCtx(), faltan: this.faltan(), esperando: this.guiado && g.cPaso ? g.cPaso.texto + (g.cPaso.zid ? ' [zona: ' + ((this.toma.zonas.find((z) => z.id === g.cPaso.zid) || {}).nombre || '') + ']' : '') : (g.cPregunta || ''), guiado: this.guiado, historial: log, candidatas
       };
     }
 
@@ -490,15 +499,15 @@
       this.undo.push(JSON.stringify({ toma: this.toma, sel: g.sel || {}, resp: g.resp || {}, extra: g.extra || [], plantas: this.obra.plantas || {}, cont: g.contenedores, contOk: g.contenedoresOk, sys: g.sysPct, est: this.obra.estancias || [], estAct: this.obra.estActiva || '', paso: g.cPaso || null, fin: !!g.cFin }));
       if (this.undo.length > 30) this.undo.shift();
     }
-    deshacer() {
+    deshacer(msg) {
       const s = this.undo.pop();
       if (!s) return this.ask('No hay nada que deshacer.', this.chips());
       const o = JSON.parse(s), g = this.g;
       this.obra.toma = o.toma; g.sel = o.sel; g.resp = o.resp; g.extra = o.extra; this.obra.plantas = o.plantas; g.contenedores = o.cont; g.contenedoresOk = o.contOk; g.sysPct = o.sys; this.obra.estancias = o.est; this.obra.estActiva = o.estAct;
       if (o.paso !== undefined) { g.cPaso = o.paso; g.cFin = o.fin; }
       this.regenerar();
-      if (this.guiado) { g.cPaso = null; return this.siguiente('Vale, lo quito.'); }
-      this.ask('Deshecho: he quitado lo último que anoté.', this.chips());
+      if (this.guiado) { g.cPaso = null; return this.siguiente(msg || 'Vale, lo quito.'); }
+      this.ask(msg || 'Deshecho: he quitado lo último que anoté.', this.chips());
     }
     zonaPara(zr) {
       const zs = this.toma.zonas;
@@ -742,6 +751,7 @@
         const s = sel[w.id]; if (!s) return null;
         if (zonas.length) { s.zonas = s.zonas.filter((id) => !zonas.some((z) => z.id === id)); s.todas = false; if (!s.zonas.length) s.on = false; }
         else s.on = false;
+        s.manual = true; if (!s.on) s.quitado = true; // lo quitado a mano no lo vuelve a poner la app
         return { w, quitado: true };
       }
       // Medidas propias del trabajo (no salen de la zona): se guardan como respuesta
@@ -783,6 +793,7 @@
         var medsTxt = 'En ' + w.label.replace(/\s*\(.*?\)\s*$/, '').toLowerCase() + ': ' + [...porZona.values()].flat().map((L) => (L.com ? L.com.toLowerCase() + ' ' : '') + [L.l, L.a, L.h].filter((v) => v != null).map((v) => fmt(v)).join(' por ')).join(', ') + '.';
       }
       const s = sel[w.id] || (g.sel[w.id] = { on: true, zonas: [] });
+      delete s.quitado;
       if (!s.on) { s.zonas = []; s.todas = false; } // recién marcado: no hereda las zonas por defecto
       s.on = true;
       if (parcial && !ids.length && g.cZona) ids.push(g.cZona);
@@ -809,6 +820,45 @@
         }
       });
     }
+    /** Quita una partida de la medición: desmarca los trabajos que la generan (para que no vuelva a salir) y recuerda que se quitó a mano. */
+    quitarPartida(p) {
+      const o = this.obra, sel = G.seleccion(o), g = this.g, wz = new Map();
+      (p.lineas || []).forEach((l) => { if (!l.guia) return; const [wid, zid] = String(l.guia).split('|'); if (!wz.has(wid)) wz.set(wid, new Set()); wz.get(wid).add(zid); });
+      wz.forEach((zids, wid) => {
+        const s = sel[wid]; if (!s) return;
+        const resto = (s.zonas || []).filter((z) => !zids.has(z));
+        if (zids.has('obra') || !resto.length) { s.on = false; s.zonas = []; s.todas = false; } else { s.zonas = resto; s.todas = false; }
+        s.manual = true; s.quitado = true;
+        if (g.resp) Object.keys(g.resp).forEach((k) => { const [w0, z0] = k.split('|'); if (w0 === wid && zids.has(z0)) delete g.resp[k]; });
+      });
+      o.partidas = o.partidas.filter((x) => x !== p);
+      if (o.activa === p.uid) o.activa = null;
+      if (wz.size) this.regenerar(); else this.save();
+      return true;
+    }
+    /** Partidas de la medición con su número y los trabajos que las generan (para que la IA sepa qué es «la 1.02»). */
+    partidasCtx() {
+      return (this.obra.partidas || []).filter((p) => p.lineas.length).slice(0, 120).map((p) => ({ num: p.codigo, codigo: p.ref || '', r: (p.r || '').slice(0, 90), ids: [...new Set(p.lineas.map((l) => String(l.guia || '').split('|')[0]).filter(Boolean))] }));
+    }
+    /** Partidas nombradas por su número en la frase («quita la partida 1.02», «la 03.04 sobra»). */
+    partidasNombradas(text) {
+      const W = { cero: 0, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12 };
+      const t = norm(text || '').replace(/\b(cero|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/g, (w) => String(W[w])).replace(/\b0 (\d)\b/g, '0$1'); // «cero dos» → 02
+      const out = [], pad = (x) => String(+x).padStart(2, '0');
+      const re = /\b(?:partidas?|la|las|y)\s+(?:numero\s+|n\s+)?(\d{1,2})\s*(?:[.,]|punto|coma)?\s*(\d{1,2})\b/g; let m;
+      while ((m = re.exec(t))) { const cod = pad(m[1]) + '.' + pad(m[2]); const p = this.obra.partidas.find((x) => x.codigo === cod); if (p && !out.includes(p)) out.push(p); }
+      return out;
+    }
+    /** «Quita la partida 1.02», «la 3.04 está duplicada», «la 1.02 te la has inventado»: se quita sin esperar a la IA. */
+    quitarNombradas(text) {
+      const n = norm(text || '');
+      if (!/\b(quita\w*|elimina\w*|borra\w*|sobra\w*|fuera|inventad\w*|duplicad\w*|no va|no hace falta|no se hace)\b/.test(n)) return null;
+      const ps = this.partidasNombradas(text); if (!ps.length) return null;
+      this.snapshot();
+      const txt = ps.map((p) => p.codigo + ' (' + p.r.replace(/\s*\(.*?\)\s*$/, '').toLowerCase() + ')');
+      ps.forEach((p) => this.quitarPartida(p));
+      return 'Quito ' + (ps.length === 1 ? 'la partida ' : 'las partidas ') + lista(txt) + '.';
+    }
     /** Reparación de obras afectadas por un fallo anterior: trabajos de suelo o techo convertidos en «¿cuánto mide la pared…?»
      *  sin respuesta vuelven a medirse con la estancia. */
     repararMed() {
@@ -830,7 +880,7 @@
       this.extender();
       const sel = G.seleccion(this.obra);
       // Si hay demoliciones, siempre hay residuos
-      if (sel.gen_residuos && !sel.gen_residuos.on && G.trabajosPara(this.obra).some((w) => sel[w.id] && sel[w.id].on && /^(dem_|fon_dem|ele_dem)|demolic|levantad|desmont|picad/.test(w.id + ' ' + norm(w.label)))) sel.gen_residuos.on = true;
+      if (sel.gen_residuos && !sel.gen_residuos.on && !sel.gen_residuos.quitado && G.trabajosPara(this.obra).some((w) => sel[w.id] && sel[w.id].on && /^(dem_|fon_dem|ele_dem)|demolic|levantad|desmont|picad/.test(w.id + ' ' + norm(w.label)))) sel.gen_residuos.on = true;
       (this.g.extra || []).forEach((x) => {
         const s = sel[x.id]; if (!s || !s.on || !x.c) return;
         G.TRABAJOS.filter((t) => t.c === x.c && sel[t.id] && sel[t.id].on).forEach((t) => { s.zonas = s.zonas.filter((z) => !sel[t.id].zonas.includes(z)); if (!s.zonas.length) s.on = false; });

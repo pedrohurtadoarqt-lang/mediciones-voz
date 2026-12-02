@@ -630,7 +630,7 @@
         (p.lineas.length ? '<div class="tablewrap"><table class="lines"><thead><tr><th>#</th><th>Estancia / comentario</th><th>Uds</th><th>Largo</th><th>Ancho</th><th>Alto</th><th>Parcial</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
           : '<p class="empty">Sin líneas todavía. ' + esc(spec.ask) + '</p>') +
         '<div class="fotobloque"><span class="hint">Fotos de referencia</span>' + fotosHTML('p', p.uid, p.fotos) + '</div>' +
-        '<div class="row"><button class="btn small" data-a="chg">Cambiar partida</button><button class="btn small" data-a="addl">Añadir línea a mano</button><button class="btn small" data-a="close">Cerrar partida</button><button class="btn small" data-a="resumen">Resumen de obra</button></div></section>';
+        '<div class="row"><button class="btn small" data-a="chg">Cambiar partida</button><button class="btn small" data-a="addl">Añadir línea a mano</button><button class="btn small" data-a="close">Cerrar partida</button><button class="btn small danger" data-a="delp" data-uid="' + p.uid + '">Eliminar partida</button><button class="btn small" data-a="resumen">Resumen de obra</button></div></section>';
     }
     return '<div class="ctx">' + est + amb + '</div>' + mon;
   }
@@ -819,7 +819,7 @@
       const hh = h; h = '';
       ps.forEach((p) => {
         const tot = fe ? E.round2(p.lineas.filter((l) => E.norm(l.est || '') === fe).reduce((a, l) => a + E.parcial(l), 0)) : E.totalOf(p);
-        h += '<button class="pitem' + (p.uid === o.activa ? ' on' : '') + '" data-a="goto" data-uid="' + p.uid + '"><span class="c">' + p.codigo + '</span><span class="r">' + esc(p.r) + '<small>' + esc(p.ref) + ' · ' + p.lineas.length + ' líneas</small></span><span class="t num">' + E.fmt(tot) + ' ' + unitL(p.u) + '</span></button>';
+        h += '<div class="prow">' + '<button class="pitem' + (p.uid === o.activa ? ' on' : '') + '" data-a="goto" data-uid="' + p.uid + '"><span class="c">' + p.codigo + '</span><span class="r">' + esc(p.r) + '<small>' + esc(p.ref) + ' · ' + p.lineas.length + ' líneas</small></span><span class="t num">' + E.fmt(tot) + ' ' + unitL(p.u) + '</span></button>' + '<button class="iconbtn sm pdel" data-a="delp" data-uid="' + p.uid + '" aria-label="Eliminar la partida ' + p.codigo + '">' + ICON.del + '</button></div>';
       });
       const tot = ps.length + ' ' + (ps.length === 1 ? 'partida' : 'partidas');
       h = hh + capituloHTML('r' + c.codigo, '<span class="c">' + c.codigo + '</span><span class="t">' + esc(c.titulo) + '</span><span class="n">' + tot + '</span>', '<div class="plist">' + h + '</div>', ps.some((p) => p.uid === o.activa) || caps.length <= 2);
@@ -1556,7 +1556,7 @@
     S.vProcesando = true; render();
     try {
       const C = dialog.conversa, ctx = C.contexto('');
-      const r = await Cloud.visita({ modo: 'procesar', correccion: true, transcripcion: txt, zonas: ctx.zonas, trabajos: ctx.trabajos.map((w) => ({ id: w.id, label: w.label, zonas: w.zonas })), obra_id: o.id });
+      const r = await Cloud.visita({ modo: 'procesar', correccion: true, transcripcion: txt, zonas: ctx.zonas, trabajos: ctx.trabajos.map((w) => ({ id: w.id, label: w.label, zonas: w.zonas })), partidas: ctx.partidas || [], obra_id: o.id });
       if (!r || !r.result) throw new Error((r && r.error) || 'sin respuesta');
       c.aplicada = Date.now(); S.vProcesando = false; progFin('vproc'); saveObra();
       S.view = 'obra'; render();
@@ -2139,6 +2139,16 @@
       case 'cguardar': certLeerFicha(el.dataset.k); saveObra(); closeSheet(); render(); break;
       case 'csig': certLeerFicha(el.dataset.k); saveObra(); render(); certSiguiente(el.dataset.k); break;
       case 'cexp': exportCert(el.dataset.k); break;
+      case 'delp': {
+        const p = S.obra && S.obra.partidas.find((x) => x.uid === el.dataset.uid); if (!p) break;
+        confirmSheet('¿Eliminar la partida ' + p.codigo + ' «' + p.r + '»? No volverá a salir aunque se regeneren las mediciones.', 'Eliminar partida', () => {
+          const C = dialog.conversa;
+          if (C) { C.snapshot(); C.quitarPartida(p); } else { S.obra.partidas = S.obra.partidas.filter((x) => x !== p); if (S.obra.activa === p.uid) S.obra.activa = null; }
+          saveObra(); render();
+          toast('Partida ' + p.codigo + ' eliminada', false, C && C.deshacer && p.lineas.some((l) => l.guia) ? { label: 'Deshacer', fn: () => { C.deshacer('Vale, recupero la partida.'); saveObra(); render(); } } : null);
+        });
+        break;
+      }
       case 'open': S.volverLista = S.view === 'misobras'; openObra(el.dataset.id); break;
       case 'misobras': S.view = 'misobras'; render(); break;
       case 'fobras': S.filtroObras = el.dataset.f; render(); break;
