@@ -1,6 +1,6 @@
 // Prueba real «Son cladera» (medición sobre planos): visita procesada y después las preguntas de lo que falta
 const H1 = [{ tipo: 'puerta', uds: 1, ancho: 0.8, alto: 2.03 }];
-module.exports = { visita: true, transcripcion: 'Medición sobre planos de la vivienda: estar comedor cocina, pasillo, dormitorios 1 a 3, baño en suite y baño general. En el dormitorio 3 una pared lleva alicatado. Tabiques de placa de yeso nuevos y demolición de tabiques…',
+module.exports = { visita: true, transcripcion: 'Medición sobre planos de la vivienda: estar comedor cocina, pasillo, dormitorios 1 a 3, baño en suite y baño general. En el dormitorio 3 una pared lleva alicatado. Tabiques de placa de yeso nuevos y demolición de tabiques; en toda la vivienda se quita el falso techo y se levanta el suelo…',
   respuesta: {
     zonas: [
       { ambito: 'interior', nombre: 'Estar Comedor Cocina', largo: 6, ancho: 4.2, huecos_modo: 'anadir', huecos: H1 },

@@ -320,6 +320,7 @@
     T('interior', 'Revestimientos', 'rev_alic', 'Alicatado', 'm2', 'RAG012b', 'paredes', { zonas: /bano|aseo|cocina/ }),
     T('interior', 'Solados', 'sol_base', 'Base de mortero para nivelar y embaldosar (recrecido)', 'm2', 'RSB010', 'suelo'),
     T('interior', 'Solados', 'sol_gres', 'Solado de gres porcelánico', 'm2', 'RSG010h', 'suelo'),
+    T('interior', 'Solados', 'sol_laminado', 'Pavimento laminado (suelo laminado flotante)', 'm2', 'RSL010', 'suelo'),
     T('interior', 'Solados', 'sol_piedra', 'Solado de piedra natural', 'm2', 'RSP010r', 'suelo'),
     T('interior', 'Solados', 'sol_rodapie', 'Rodapié de gres porcelánico', 'm', 'RSG020', 'rodapie'),
     T('interior', 'Albañilería', 'alb_tab_lad', 'Tabique de ladrillo', 'm2', 'FFQ010e2', 'preguntar', { pide: 'Dime el largo y el alto del tabique de ladrillo nuevo en {zona}.' }),

@@ -682,25 +682,35 @@
       const DEM = /^(demolicion|levantado|desmontaje|desmontado|arranque|picado|eliminacion|retirada|derribo)\b/;
       const pideDem = DEM.test(norm(tr.buscar || '')) || /\b(demol|levant|desmont|arranc|picad|elimin|retir|derrib)\w*/.test(norm(tr.buscar || ''));
       if (tr.buscar) {
-        const pal = (t) => norm(t.replace(/\(.*?\)/g, '')).split(' ').filter((x) => x.length > 3);
+        // Se comparan raíces completas («laminado» ≠ «lámina», «pinturas» = «pintura»)
+        const pal = (t) => norm(t.replace(/\(.*?\)/g, '')).split(' ').filter((x) => x.length > 3).map((x) => E.stem(x));
         const b = pal(tr.buscar);
         let mejor = null, nota = 0;
         G.TRABAJOS.filter((t) => t.ambito !== 'obra' && (!tr.ambito || t.ambito === tr.ambito) && (!tr.unidad || t.u === tr.unidad)).forEach((t) => {
           const l = pal(t.label); if (!l.length || !b.length) return;
           if (!pideDem && DEM.test(norm(t.label))) return;
-          const comun = l.filter((x) => b.some((y) => y.slice(0, 5) === x.slice(0, 5))).length;
+          const comun = l.filter((x) => b.includes(x)).length;
           const n = comun / Math.max(l.length, b.length);
           if (n > nota) { nota = n; mejor = t; }
         });
         if (mejor && nota >= 0.6) return mejor;
       }
       let d = tr.codigo && cat ? cat.byCode.get(tr.codigo) : null;
+      // Un código elegido por la IA tiene que tener que ver con lo dicho: «suelo laminado» no es «suelo radiante… con lámina»
+      if (d && !this.textoLargo && this.textoN) {
+        const GEN = /^(suelo|pared|techo|nuevo|nueva|nuevos|poner|quitar|hacer|parte|estancia|local|salon|cocina|dormitorio|pasillo|partida|capitulo|trabajo|metros|quiero|tiene|vamos|existente|todo|toda|resto|mismo|misma|trata|seguimos|puesto|tambien|ademas|porque|donde|entonces)$/;
+        const zn = new Set(this.toma.zonas.flatMap((z) => norm(z.nombre).split(' ')));
+        const us = norm(this.textoOrig || this.textoN).split(/\W+/).filter((x) => x.length >= 5 && !GEN.test(x) && !zn.has(x)).map((x) => E.stem(x));
+        const dr = norm(d.r || '').split(/\W+/).map((x) => E.stem(x));
+        if (us.length && !us.some((x) => dr.includes(x))) d = null;
+      }
       if (!d && tr.buscar && cat && cat.index) {
         const ajeno = amb === 'interior' ? /CUBIERT|FACHAD|PISCIN|URBANIZ|JARDIN|CIMENTAC|ESTRUCTUR/i : amb === 'fachada' ? /CUBIERT|PISCIN|SOLADO|URBANIZ/i : amb === 'cubierta' ? /PISCIN|FACHAD|URBANIZ/i : /^$/;
         // Tiene que coincidir alguna palabra con significado («chimenea», «barandilla»), no solo «obra» o «vivienda»
         const VAC = /^(obra|obras|vivienda|interior|exterior|general|segun|incluso|mediante|sobre|tipo|para|desde|hasta|nuevo|nueva|existente|elementos|trabajos)$/;
-        const sig = norm(tr.buscar).split(' ').filter((x) => x.length >= 5 && !VAC.test(x));
-        const res = cat.index.search(tr.buscar).filter((r) => (!tr.unidad || r.doc.u === tr.unidad) && !ajeno.test(r.doc.chapTitle || '') && (pideDem || !DEM.test(norm(r.doc.r || ''))) && (!sig.length || sig.some((x) => norm(r.doc.r || '').includes(x.slice(0, 5)))));
+        const sig = norm(tr.buscar).split(' ').filter((x) => x.length >= 5 && !VAC.test(x)).map((x) => E.stem(x));
+        const raices = (t) => norm(t || '').split(/\W+/).map((x) => E.stem(x));
+        const res = cat.index.search(tr.buscar).filter((r) => (!tr.unidad || r.doc.u === tr.unidad) && !ajeno.test(r.doc.chapTitle || '') && (pideDem || !DEM.test(norm(r.doc.r || ''))) && (!sig.length || sig.some((x) => raices(r.doc.r).includes(x))));
         if (res.length && res[0].s >= 0.6) d = res[0].doc;
       }
       const nuevo = (fn) => { const antes = new Set(Object.keys(this.g.sel || {})); const w2 = fn(); if (w2 && !antes.has(w2.id)) this.g.sel[w2.id] = { on: false, zonas: [] }; return w2; };
@@ -745,6 +755,8 @@
       const zs = this.toma.zonas;
       let zonas = (tr.zonas || []).map((nm) => zs.find((z) => norm(z.nombre) === norm(nm)) || zs.find((z) => norm(z.nombre).includes(norm(nm)) || norm(nm).includes(norm(z.nombre)))).filter(Boolean);
       let w = this.trabajoPara(tr, zonas);
+      // Una demolición nueva solo si se ha dicho quitar/levantar/picar… ese elemento («poner laminado» no es levantar el suelo)
+      if (w && !tr.quitar && esDemolicion(w) && !(G.seleccion(this.obra)[w.id] || {}).on && !demolicionDicha(w, this.textoN)) return null;
       if (!w && tr.quitar) {
         // La IA puede nombrar la partida (código, número o nombre) en vez del trabajo: se quita la partida
         const k = norm(String(tr.id || tr.codigo || tr.buscar || ''));
@@ -1143,6 +1155,19 @@
     const ns = (G.numeros ? G.numeros(t) : []).filter((x) => x > 0);
     if (!ns.length || ns.length > 3) return null;
     return ns.map((x) => (x >= 20 ? round2(x / 100) : x)); // 335 → 3,35 · 95 → 0,95
+  }
+  const esDemolicion = (w) => /^dem_|^(fon|ele)_dem$/.test(w.id || '') || /^(demolicion|levantado|desmontaje|picado|arranque|eliminacion|retirada)\b/.test(norm(w.label || ''));
+  /** ¿Se ha dicho quitar ese elemento? Verbo de demoler cerca de una palabra del elemento (en la frase o en la visita). */
+  function demolicionDicha(w, texto) {
+    const t = ' ' + norm(texto || '') + ' ';
+    if (!t.trim()) return true; // sin texto (p. ej. al abrir una obra) no se juzga
+    const VERBO = /\b(quit|levant|demol|retir|arranc|pica|picar|picad|sac|elimin|desmont|derrib|tira|tirar|cambi|sustitu|renov|reemplaz)\w*/g;
+    const R = w.regla || '';
+    const ELEM = R === 'suelo' ? /(suelo|pavimento|solado|baldosa|terrazo|tarima|parquet|lamina|gres|hidraulic|moqueta|terrazo)/ : R === 'paredes' ? /(pared|alicat|azulej|revest|enfosc|yeso|guarnec|papel|zocalo|ceramica)/
+      : R === 'techo' ? /(techo|escayol|placa|plafon)/ : R === 'rodapie' ? /(rodapie|zocalo)/ : new RegExp('(' + norm(w.label).split(' ').filter((x) => x.length >= 5 && !/^(demolicion|levantado|desmontaje|picado|arranque|eliminacion|retirada)$/.test(x)).map((x) => x.slice(0, 5)).join('|') + ')');
+    let m;
+    while ((m = VERBO.exec(t))) { const zona = t.slice(Math.max(0, m.index - 50), m.index + 70); if (ELEM.test(zona)) return true; }
+    return false;
   }
   /** La frase corrige algo ya anotado (no es un trabajo nuevo de obra). */
   const CORRIGE = /\b(has puesto|has anotado|esta puesto|esta anotad\w*|estan puest\w*|en las mediciones|en la medicion|duplicad\w*|solo hay que dejar|dejar solo|deja solo|dejar uno|solo (se )?aplica|te (la|lo) has inventado|no es asi|me refiero|de las cuatro paredes)\b/;

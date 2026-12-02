@@ -1,5 +1,5 @@
 // Prueba 21 (nota de audio): la respuesta que da la IA a la transcripción, aplicada de una vez
-module.exports = { visita: true, transcripcion: 'Coladuría 4 por 3 … cocina 3 por 3 … horno, microondas, termo, nevera, descalcificador …', respuesta: {
+module.exports = { visita: true, transcripcion: 'Coladuría 4 por 3 … cocina 3 por 3 … en la cocina quitamos los muebles, picamos el alicatado y quitamos el falso techo; levantamos el suelo de la cocina y de la coladuría; se desmonta la instalación de fontanería y la de electricidad … horno, microondas, termo, nevera, descalcificador …', respuesta: {
   zonas: [
     { ambito: 'interior', nombre: 'Coladuría', tramos: [{ largo: 4, giro: 'derecha', angulo: 90 }, { largo: 3, giro: 'derecha', angulo: 90 }, { largo: 4, giro: 'derecha', angulo: 90 }, { largo: 3, giro: 'derecha', angulo: 90 }], altura: 2.2, huecos_modo: 'anadir', huecos: [{ tipo: 'puerta', uds: 1, ancho: 0.7, alto: 2 }, { tipo: 'puerta', uds: 1, ancho: 0.7, alto: 2 }, { tipo: 'ventana', uds: 1, ancho: 1, alto: 1 }, { tipo: 'ventana', uds: 1, ancho: 1.2, alto: 1 }] },
     { ambito: 'interior', nombre: 'Aseo', largo: 3, ancho: 1.4, huecos_modo: 'anadir', huecos: [{ tipo: 'puerta', uds: 1, ancho: 0.72, alto: 2 }, { tipo: 'ventana', uds: 1, ancho: 0.8, alto: 1 }] },
