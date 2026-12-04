@@ -437,3 +437,26 @@ ol.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column;
 .pmov { display: flex; gap: 4px; flex: none; }
 .pmov .iconbtn { font-size: 13px; }
 .capmov { gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+
+/* Croquis de la estancia (guiada rápida) */
+.croquis { margin-bottom: 12px; }
+.cq-tit { display: flex; flex-direction: column; gap: 2px; }
+.cq-tit span { color: var(--muted); font-size: 13px; }
+.cq-pad { width: 100%; height: 260px; border: 2px dashed var(--line); border-radius: 12px; touch-action: none; background: var(--bg, transparent); color: var(--accent, #e07a2f); }
+.cq-dib { width: 100%; touch-action: manipulation; cursor: pointer; }
+.cq-dib.modo { outline: 2px dashed var(--accent, #e07a2f); border-radius: 12px; }
+.croquis-svg { width: 100%; height: auto; display: block; }
+.croquis-svg .cq-suelo { fill: color-mix(in srgb, var(--accent, #e07a2f) 8%, transparent); stroke: none; }
+.croquis-svg .cq-pared { stroke: var(--fg); stroke-width: 4; stroke-linecap: round; }
+.croquis-svg .cq-pared.ok { stroke: var(--muted, #888); }
+.croquis-svg .cq-pared.act { stroke: var(--accent, #e07a2f); stroke-width: 7; }
+.croquis-svg .cq-n { font-size: 14px; font-weight: 700; fill: var(--fg); }
+.croquis-svg .cq-n.act { fill: var(--accent, #e07a2f); font-size: 17px; }
+.croquis-svg .cq-flecha { font-size: 13px; fill: var(--muted, #888); }
+.croquis-svg .cq-hueco { stroke-width: 8; stroke-linecap: butt; }
+.croquis-svg .cq-hueco.pue { stroke: #F59E0B; }
+.croquis-svg .cq-hueco.ven { stroke: #3a8ed8; }
+.croquis-svg .cq-cota { font-size: 11px; fill: var(--muted, #888); }
+.cq-bot { flex-wrap: wrap; gap: 6px; }
+.croquis-svg { max-height: 30vh; }
+.cq-pad { height: min(260px, 32vh); }

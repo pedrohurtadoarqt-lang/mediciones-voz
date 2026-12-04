@@ -4,10 +4,9 @@ module.exports = { visita: true, transcripcion: 'Dormitorio 3 de 4,95 por 3,20, 
     zonas: [{ ambito: 'interior', nombre: 'Dormitorio 3', largo: 4.95, ancho: 3.2, altura: 3, huecos_modo: 'reemplazar', huecos: [] }, { ambito: 'interior', nombre: 'Baño En Suite', largo: 2.33, ancho: 1.6, altura: 2.2, huecos_modo: 'reemplazar', huecos: [] }],
     trabajos: [{ id: 'alb_tab_pyl', zonas: ['Dormitorio 3', 'Baño En Suite'] }] },
   turnos: [
-    ['ninguna', {}],
+    // guiada rápida: ya no se preguntan puertas y ventanas si no hay nada que descontar
     ['Por dos y medio.', {}],
     ['Cuatro, 95 por 3 m de altura.', {}],
-    ['ninguna', {}],
     ['Dos 33 por 2,20.', {}],
     ['Generar mediciones', { accion: 'generar' }]
   ] };

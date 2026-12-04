@@ -26,7 +26,12 @@ d.setObra(obra);
     const r = d.conversa.aplicarVisita(completa(guion.respuesta), guion.transcripcion);
     d.conversa.siguiente('Procesada: ' + r.zonas + ' zonas, ' + r.trabajos + ' trabajos, ' + r.partidas + ' partidas.');
   }
-  for (const [frase] of (guion.visita ? (guion.turnos || []) : guion)) { i++; d.handle(frase); await new Promise((r) => setTimeout(r, 5)); }
+  for (const [frase] of (guion.visita ? (guion.turnos || []) : guion)) { i++;
+    const cv = d.conversa, zf = () => (obra.toma.zonas.find((z) => z.id === (cv.g.cFoco || cv.g.cZona)) || {}).id;
+    if (frase.startsWith('@croquis ')) { const Q = require('../src/croquis.js'); out.push('DIBUJA: ' + frase.slice(9)); cv.ponerCroquis(zf(), Q.enderezar(JSON.parse(frase.slice(9)))); continue; }
+    if (frase.startsWith('@hueco ')) { const [tipo, pared, t] = frase.slice(7).split(' '); out.push('GARABATEA: ' + tipo + ' en pared ' + pared); cv.croquisHueco(zf(), { tipo, pared: +pared, t: +t }); continue; }
+    if (frase.startsWith('@pared ')) { out.push('PULSA: pared ' + frase.slice(7)); cv.elegirPared(zf(), +frase.slice(7)); continue; }
+    d.handle(frase); await new Promise((r) => setTimeout(r, 5)); }
   console.log(out.join('\n'));
   if (process.env.CTX) console.log('\n=== ÚLTIMO CONTEXTO ===\n' + require('../src/conversa-ai.js').buildConvUser(ctxs[ctxs.length - 1]));
   console.log('\n=== TOMA ===\n' + obra.toma.zonas.map((z) => z.id + ' ' + z.ambito + ' ' + z.nombre + ' · ' + d.conversa.datosZona(z)).join('\n'));

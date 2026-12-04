@@ -594,7 +594,7 @@
     const v = $('#view');
     const t = $('#title');
     if (S.view === 'obras') { t.innerHTML = '<span class="brandtitle">Mediciona</span><small>Mediciones de obra con IA</small>'; v.innerHTML = viewObras(); }
-    else if (S.view === 'obra') { t.innerHTML = esc(S.obra.titulo) + '<small>' + esc([S.obra.cliente, S.obra.ubicacion].filter(Boolean).join(' · ') || 'Obra') + '</small>'; v.innerHTML = viewObra(); }
+    else if (S.view === 'obra') { t.innerHTML = esc(S.obra.titulo) + '<small>' + esc([S.obra.cliente, S.obra.ubicacion].filter(Boolean).join(' · ') || 'Obra') + '</small>'; v.innerHTML = viewObra(); const cq = v.querySelector('.croquis'); if (cq) v.scrollTop = Math.max(0, cq.offsetTop - v.offsetTop - 6); }
     else if (S.view === 'trabajos') { t.innerHTML = 'Trabajos a realizar<small>' + esc(S.obra.titulo) + '</small>'; v.innerHTML = viewTrabajos(); }
     else if (S.view === 'resumen') { t.innerHTML = 'Resumen<small>' + esc(S.obra.titulo) + '</small>'; v.innerHTML = viewResumen(); }
     else if (S.view === 'catalogos') { t.innerHTML = 'Bases de datos BC3<small>Sin precios: código, unidad, resumen y texto</small>'; v.innerHTML = viewCatalogos(); }
@@ -633,7 +633,7 @@
           '<td>' + E.fmtUds(l.uds) + '</td>' + cell('l') + cell('a') + cell('h') + '<td class="p">' + (l.hPend && l.h == null ? '<span class="pend">—</span>' : E.fmt(E.parcial(l))) + '</td>' +
           '<td><div class="rowbtns"><button data-a="editl" data-i="' + i + '" aria-label="Editar línea ' + (i + 1) + '">' + ICON.edit + '</button><button data-a="dell" data-i="' + i + '" aria-label="Borrar línea ' + (i + 1) + '">' + ICON.del + '</button></div></td></tr>';
       }).join('');
-      mon = (dialog.conversa && dialog.conversa.activo ? '<button class="btn small volverlista" data-a="volverlista">‹ Volver a ' + (S.volverA && S.volverA.view === 'resumen' ? 'el resumen' : 'la lista') + '</button>' : '') + '<section class="monitor"><div class="mon-head"><div class="left"><div class="code"><b>' + esc(p.codigo || '') + '</b> · ' + esc(p.ref) + ' · ' + esc(p.chapTitle) + '</div><button class="resumen linklike" data-a="pickp" aria-label="Cambiar partida">' + esc(p.r) + ' <span class="edit-hint">cambiar</span></button></div>' +
+      mon = (dialog.conversa && dialog.conversa.activo ? '<button class="btn small volverlista" data-a="volverlista">‹ Volver ' + (S.volverA && S.volverA.view === 'resumen' ? 'al resumen' : 'a la lista') + '</button>' : '') + '<section class="monitor"><div class="mon-head"><div class="left"><div class="code"><b>' + esc(p.codigo || '') + '</b> · ' + esc(p.ref) + ' · ' + esc(p.chapTitle) + '</div><button class="resumen linklike" data-a="pickp" aria-label="Cambiar partida">' + esc(p.r) + ' <span class="edit-hint">cambiar</span></button></div>' +
         '<div class="total"><div class="lbl">Total</div><span class="big num">' + E.fmt(E.totalOf(p)) + '</span><span class="u">' + unitL(p.u) + '</span></div></div>' +
         (p.lineas.length ? '<div class="tablewrap"><table class="lines"><thead><tr><th>#</th><th>Estancia / comentario</th><th>Uds</th><th>Largo</th><th>Ancho</th><th>Alto</th><th>Parcial</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
           : '<p class="empty">Sin líneas todavía. ' + esc(spec.ask) + '</p>') +
@@ -656,10 +656,54 @@
     if (z.ambito === 'electricidad') { const x = z.e || {}; return ['luz ' + (x.luz ?? '–'), 'tomas ' + (x.tomas ?? '–'), x.c3 ? 'cocina/horno 25 A' : '', x.c4 && x.c4.length ? x.c4.join(', ') : '', x.norma ? 'según REBT' : ''].filter(Boolean).join(' · '); }
     return '';
   }
+  /** Croquis de la estancia en curso: se dibuja con el dedo, las paredes salen numeradas y se pueden pulsar; puertas y ventanas se marcan encima. */
+  function croquisHTML(o) {
+    const g = o.guia || {}, P = g.cPaso, zs = (o.toma && o.toma.zonas) || [], Q = window.Croquis;
+    const z = zs.find((x) => x.id === (g.cFoco || g.cZona));
+    if (!Q || !z || z.ambito !== 'interior') return '';
+    const paso = P && P.zid === z.id ? P.campo : '';
+    if (!z.croquis && paso !== 'planta') return '';
+    let h = '<section class="croquis card" data-z="' + z.id + '"><div class="cq-tit"><b>' + esc(z.nombre) + '</b>';
+    if (!z.croquis) {
+      h += '<span>Dibuja la forma con el dedo, de un trazo</span></div><canvas id="cqpad" class="cq-pad" aria-label="Zona para dibujar la forma de ' + esc(z.nombre) + '"></canvas>' +
+        '<div class="row cq-bot"><button class="btn" data-a="cqrect">Rectangular</button><button class="btn ghost" data-a="cqsig">Siguiente estancia</button></div>';
+      return h + '</section>';
+    }
+    const sig = paso === 'planta' ? (z.cqSel || dialog.conversa.paredSiguiente(z)) : 0;
+    const hs = (z.croquis.huecos || []).map((c) => Object.assign({}, c, (z.huecos || []).find((x) => x.cq === c.id) || {}));
+    const modo = S.cqModo || '';
+    h += '<span>' + (modo ? 'Pulsa en la pared donde va la ' + modo : 'Pulsa una pared para dictar su medida') + '</span></div>' +
+      '<div class="cq-dib' + (modo ? ' modo' : '') + '" id="cqdib">' + Q.svg(z.croquis, z.croquisL, sig, hs) + '</div>' +
+      '<div class="row cq-bot"><button class="btn' + (modo === 'puerta' ? ' primary' : '') + '" data-a="cqmodo" data-v="puerta" aria-pressed="' + (modo === 'puerta') + '">+ Puerta</button><button class="btn' + (modo === 'ventana' ? ' primary' : '') + '" data-a="cqmodo" data-v="ventana" aria-pressed="' + (modo === 'ventana') + '">+ Ventana</button>' +
+      '<button class="btn ghost" data-a="cqredo">Volver a dibujar</button><button class="btn ghost" data-a="cqsig">Siguiente estancia</button></div>';
+    return h + '</section>';
+  }
+  /** Trazo con el dedo sobre el lienzo del croquis */
+  (function croquisPad() {
+    let pts = null, cv = null, ctx = null;
+    const pos = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    document.addEventListener('pointerdown', (e) => {
+      if (!e.target || e.target.id !== 'cqpad') return;
+      cv = e.target; e.preventDefault();
+      cv.width = cv.clientWidth; cv.height = cv.clientHeight;
+      ctx = cv.getContext('2d'); ctx.lineWidth = 4; ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = getComputedStyle(cv).color || '#e07a2f';
+      try { cv.setPointerCapture(e.pointerId); } catch (x) { /* sin captura */ }
+      pts = [pos(e)]; ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+    });
+    document.addEventListener('pointermove', (e) => { if (!pts || e.target !== cv) return; const p = pos(e); pts.push(p); ctx.lineTo(p.x, p.y); ctx.stroke(); });
+    const fin = () => {
+      if (!pts) return; const tr = pts; pts = null;
+      const z = cv && cv.closest('.croquis') && cv.closest('.croquis').dataset.z;
+      const forma = window.Croquis && Croquis.enderezar(tr);
+      if (!forma) { if (ctx) ctx.clearRect(0, 0, cv.width, cv.height); return toast('No he sacado la forma: dibújala cerrada, de un trazo, volviendo al punto de inicio.'); }
+      VoiceAdapter.stopSpeaking(); dialog.conversa.ponerCroquis(z, forma);
+    };
+    document.addEventListener('pointerup', fin); document.addEventListener('pointercancel', fin);
+  })();
   function viewToma(o) {
     const zs = (o.toma && o.toma.zonas) || [];
     const AL = window.Guia ? Guia.AMBITO_LABEL : {};
-    let h = '<section class="monitor"><div class="mon-head"><div class="left"><div class="code">TOMA DE DATOS</div><div class="resumen">' + (zs.length ? 'Lo medido hasta ahora' : 'Medición guiada') + '</div></div></div>';
+    let h = croquisHTML(o) + '<section class="monitor"><div class="mon-head"><div class="left"><div class="code">TOMA DE DATOS</div><div class="resumen">' + (zs.length ? 'Lo medido hasta ahora' : 'Medición guiada') + '</div></div></div>';
     if (!zs.length) h += '<p class="empty">Responde a las preguntas del asistente. Primero tomamos las medidas y después eliges en la pantalla los trabajos que se van a hacer.</p>';
     const grupos = {};
     zs.forEach((z) => { (grupos[z.ambito] = grupos[z.ambito] || []).push(z); });
@@ -2124,11 +2168,27 @@
     const chip = ev.target.closest('[data-chip]');
     if (chip && !S.session && !S.ended) { VoiceAdapter.unlock(); keepAwake(); S.session = true; renderMic(); }
     if (chip) { const c = S.chips[+chip.dataset.chip]; VoiceAdapter.stopSpeaking(); if (c) dialog.handle(c); return; }
+    const dib = ev.target.closest('#cqdib');
+    if (dib) {
+      const sv = dib.querySelector('svg'), zid = dib.closest('.croquis').dataset.z, z = (S.obra.toma.zonas || []).find((x) => x.id === zid);
+      if (!sv || !z || !z.croquis) return;
+      const pt = sv.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; const vb = pt.matrixTransform(sv.getScreenCTM().inverse());
+      const q = Croquis.desdeSVG(z.croquis, vb.x, vb.y), w = Croquis.paredEn(z.croquis, q);
+      if (!w || w.d * q.k > 40) return;
+      VoiceAdapter.stopSpeaking();
+      if (S.cqModo) { dialog.conversa.croquisHueco(zid, { pared: w.pared, t: w.t, tipo: S.cqModo }); S.cqModo = ''; const P = S.obra.guia && S.obra.guia.cPaso; if (P && P.campo === 'huecos') dialog.handle('ya estan'); else render(); }
+      else { if (!S.session) { VoiceAdapter.unlock(); keepAwake(); S.session = true; renderMic(); } dialog.conversa.elegirPared(zid, w.pared); }
+      return;
+    }
     const el = ev.target.closest('[data-a]');
     if (!el) return;
     const a = el.dataset.a;
     if (a === 'closesheet-bg') { if (ev.target === el) { if (CRec.rec) return toast('Estás grabando: pulsa «Terminar» antes de cerrar.'); if (S.view === 'cert' && S.cK) { certLeerFicha(S.cK); saveObra(); render(); } closeSheet(); } return; }
     switch (a) {
+      case 'cqrect': { const z = el.closest('.croquis').dataset.z; VoiceAdapter.stopSpeaking(); dialog.conversa.ponerCroquis(z, Croquis.rectangulo()); break; }
+      case 'cqredo': { const z = (S.obra.toma.zonas || []).find((x) => x.id === el.closest('.croquis').dataset.z); if (z) { S.cqModo = ''; dialog.conversa.quitarCroquis(z.id); } break; }
+      case 'cqsig': VoiceAdapter.stopSpeaking(); S.cqModo = ''; dialog.handle('siguiente estancia'); break;
+      case 'cqmodo': S.cqModo = S.cqModo === el.dataset.v ? '' : el.dataset.v; render(); break;
       case 'closesheet': closeSheet(); break;
       case 'install': closeSheet(); doInstall(); break;
       case 'iosclose': { const g = $('.ios-guide'); if (g) g.remove(); try { localStorage.setItem('iosGuideSeen', '1'); } catch (e) {} break; }

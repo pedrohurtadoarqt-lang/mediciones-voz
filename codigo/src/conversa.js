@@ -12,6 +12,7 @@
   const E = root.Engine || (typeof require !== 'undefined' ? require('./engine.js') : null);
   const G = root.Guia || (typeof require !== 'undefined' ? require('./guia.js') : null);
   const { norm, fmt, round2, calcPlanta, plantaSVG, estanciaName } = E;
+  const Q = root.Croquis || (typeof require !== 'undefined' ? require('./croquis.js') : null);
   const cap = (s) => { s = (s || '').trim(); return s ? s[0].toUpperCase() + s.slice(1) : s; };
   const plural = (n, s, p) => (Math.abs(n) === 1 ? s : (p || s + 's'));
   const rectTramos = (a, b) => [a, b, a, b].map((l) => ({ l, giro: 'derecha', ang: 90 }));
@@ -95,7 +96,8 @@
       if (!z || !/^(interior|cubierta|piscina)$/.test(z.ambito)) return false;
       if (z.area == null && !(z.tramos || []).length) return false;
       this.snapshot();
-      z.area = null; z.perimetro = null; z.tramos = []; delete z.rect; delete z.planta;
+      z.area = null; z.perimetro = null; z.tramos = []; delete z.rect; delete z.planta; delete z.croquis; delete z.croquisL; delete z.cqCalc;
+      if (z.huecos) z.huecos = z.huecos.filter((h) => !h.cq);
       if (this.obra.plantas) delete this.obra.plantas[norm(z.nombre)];
       this.g.cFoco = z.id; this.g.cPaso = null;
       this.regenerar();
@@ -119,11 +121,13 @@
         const a = z.ambito;
         const p = (campo) => ({ campo, z });
         if (a === 'interior') {
+          // Guiada rápida: estancia → forma y paredes → altura → trabajos; huecos solo si hay que descontarlos
           if (z.area == null && !sk(z, 'planta')) return p('planta');
           if (!z.altura && !sk(z, 'altura')) return p('altura');
-          if (!z.huecosOk && !sk(z, 'huecos')) return p('huecos');
-          if ((z.huecos || []).some((h) => !h.an || !h.al) && !sk(z, 'huecosMed')) return p('huecosMed');
           if (!z.trabajosOk && !sk(z, 'trabajos')) return p('trabajos');
+          if (!z.huecosOk && !sk(z, 'huecos') && this.necesitaHuecos(z)) return p('huecos');
+          if ((z.huecos || []).some((h) => (!h.an || !h.al) && (h.cq || this.necesitaHuecos(z))) && !sk(z, 'huecosMed')) return p('huecosMed');
+          if ((z.huecos || []).some((h) => h.cq && h.an && h.dist == null) && !sk(z, 'huecoPos')) return p('huecoPos');
         } else if (a === 'fachada') {
           if ((!z.ancho || !z.alto) && !sk(z, 'fachada')) return p('fachada');
           if (!z.huecosOk && !sk(z, 'ventanas')) return p('ventanas');
@@ -152,12 +156,14 @@
       const z = a.z, A = z ? art(z.nombre) : '', breve = this.io.breve && this.io.breve();
       const de = z ? (A.startsWith('el ') ? 'del ' + A.slice(3) : 'de ' + A) : '';
       switch (a.campo) {
-        case 'inicio': return breve ? '¿Qué medimos?' : '¿Qué vamos a medir? Dime por dónde empezamos: una estancia, la fachada, la cubierta, una piscina… y cuéntame lo que veas.';
-        case 'planta': return z.ambito === 'piscina' ? '¿Qué medidas interiores tiene ' + A + '? Largo por ancho.' : breve ? '¿Medidas ' + de + '?' : '¿Qué medidas tiene ' + A + '? Largo por ancho, o pared a pared con los giros.';
-        case 'altura': return '¿Qué altura tiene ' + A + '?';
-        case 'huecos': return breve ? '¿Puertas y ventanas?' : '¿Qué puertas y ventanas tiene ' + A + ', con sus medidas?';
-        case 'huecosMed': { const h = (z.huecos || []).find((x) => !x.an || !x.al); return '¿Qué medidas tiene la ' + (h.bal ? 'balconera' : h.tipo) + ' ' + de + '?'; }
-        case 'trabajos': return breve ? '¿Qué se hace en ' + A + '?' : '¿Qué hay que hacer en ' + A + '?';
+        case 'inicio': return '¿En qué estancia estás?';
+        case 'planta': if (z.ambito === 'interior') { const k = this.paredSiguiente(z); return z.croquis ? (k === 1 ? 'Dime las paredes en orden: pared 1…' : 'Pared ' + k + '.') : 'Dibuja la forma con el dedo, o dime «4 por 3».'; }
+          return z.ambito === 'piscina' ? '¿Qué medidas interiores tiene ' + A + '? Largo por ancho.' : breve ? '¿Medidas ' + de + '?' : '¿Qué medidas tiene ' + A + '? Largo por ancho, o pared a pared con los giros.';
+        case 'altura': return '¿Altura?';
+        case 'huecos': return z.croquis ? '¿Puertas y ventanas? Márcalas en el croquis, dímelas con medidas, o «ninguna».' : '¿Puertas y ventanas para descontar? Con medidas, o «ninguna».';
+        case 'huecoPos': { const h = z.huecos.find((x) => x.cq && x.an && x.dist == null), np = z.croquis ? z.croquis.paredes.length : 4; return '¿A qué distancia está la ' + h.tipo + ' de la esquina con la pared ' + (h.pared === 1 ? np : h.pared - 1) + '?'; }
+        case 'huecosMed': { const h = (z.huecos || []).find((x) => (!x.an || !x.al) && (x.cq || this.necesitaHuecos(z))) || (z.huecos || []).find((x) => !x.an || !x.al); if (h.cq) return '¿Medidas de la ' + h.tipo + ' de la pared ' + h.pared + '?' + (h.tipo === 'puerta' ? ' El ancho basta.' : ' Ancho por alto.'); return '¿Qué medidas tiene la ' + (h.bal ? 'balconera' : h.tipo) + ' ' + de + '?'; }
+        case 'trabajos': return '¿Qué trabajos hay que hacer?';
         case 'fachada': return '¿Qué ancho y qué alto tiene ' + A + '?';
         case 'ventanas': return '¿Qué ventanas tiene ' + A + '? Dime cuántas de cada tipo y sus medidas, o «ninguna».';
         case 'cubTipo': return '¿' + cap(A) + ' es plana o inclinada?';
@@ -166,19 +172,22 @@
         case 'fon': return '¿Qué aparatos lleva ' + A + '? Inodoro, lavabo, ducha o bañera, fregadero, lavadora…';
         case 'ele': return '¿Cuántos puntos de luz y enchufes lleva ' + A + '? O dime «según normativa».';
         case 'med': return a.preg;
-        case 'mas': return breve ? '¿Algo más, o generamos las mediciones?' : '¿Qué más medimos? Otra estancia, la fachada, la cubierta, las instalaciones… o dime «genera las mediciones».';
+        case 'mas': return '¿Siguiente estancia? Dime cuál, o «genera las mediciones».';
         default: return '';
       }
     }
     chipsPaso(a) {
       const C = (xs) => xs.map((x) => (typeof x === 'string' ? { label: x, value: x } : x));
       switch (a.campo) {
-        case 'inicio': return C(['Salón', 'Cocina', 'Baño', 'Fachada', 'Cubierta', 'Piscina']);
-        case 'huecos': case 'ventanas': return C([{ label: 'Ninguna', value: 'ninguna' }]);
+        case 'inicio': case 'nueva': return C(['Salón', 'Cocina', 'Baño', 'Dormitorio', 'Pasillo', 'Terraza', 'Fachada', 'Cubierta']);
+        case 'planta': return a.z && a.z.ambito === 'interior' && !a.z.croquis ? C([{ label: 'Rectangular', value: 'rectangular' }]) : [];
+        case 'huecos': return a.z && a.z.croquis && (a.z.croquis.huecos || []).length ? C([{ label: 'Ya están marcadas', value: 'ya estan' }]) : C(['Ninguna']);
+        case 'huecoPos': return C([{ label: 'Centrada', value: 'centrada' }, { label: 'No sé', value: 'no se' }]);
+        case 'ventanas': return C([{ label: 'Ninguna', value: 'ninguna' }]);
         case 'trabajos': return C([{ label: 'Nada', value: 'nada' }, { label: 'Lo elijo en pantalla', value: 'lo elijo en pantalla' }]);
         case 'cubTipo': return C(['Plana', 'Inclinada']);
         case 'ele': return C([{ label: 'Según normativa', value: 'según normativa' }]);
-        case 'mas': return C(['Otra estancia', 'Instalaciones', 'Fachada', { label: 'Generar mediciones', value: 'genera las mediciones' }]);
+        case 'mas': return C(['Salón', 'Cocina', 'Baño', 'Dormitorio', { label: 'Generar mediciones', value: 'genera las mediciones' }]);
         default: return [];
       }
     }
@@ -272,13 +281,164 @@
       return this.ask((pre ? pre + ' ' : '') + 'Mediciones generadas: ' + n + ' ' + plural(n, 'partida') + '. Revísalas en pantalla, exporta el PDF o dime qué más medimos.',
         [{ label: 'Exportar PDF', value: 'exporta el pdf' }, { label: 'Compartir archivos', value: 'compartir los archivos' }, { label: 'Ver trabajos', value: 'ver trabajos' }, { label: 'Medir algo más', value: 'medir algo mas' }]);
     }
+    /* ---- Guiada rápida con croquis ---- */
+    /** ¿Hace falta preguntar puertas y ventanas? Solo si hay un trabajo de paredes/rodapié en la estancia que las descuente. */
+    necesitaHuecos(z) {
+      const sel = G.seleccion(this.obra);
+      return G.trabajosPara(this.obra).some((w) => /^(paredes|rodapie)$/.test(w.regla) && sel[w.id] && sel[w.id].on && (sel[w.id].zonas || []).includes(z.id) && (!G.descuenta || G.descuenta(z, this.obra, Object.assign({}, w, sel[w.id]))));
+    }
+    /** Nº de la siguiente pared sin medida (1…). */
+    paredSiguiente(z) {
+      const n = z.croquis ? z.croquis.paredes.length : 0, L = z.croquisL || [];
+      for (let i = 0; i < n; i++) if (!(L[i] > 0)) return i + 1;
+      return n + 1;
+    }
+    /** Forma dibujada (o plantilla): se guarda y se piden las paredes. */
+    ponerCroquis(zid, forma) {
+      const z = this.toma.zonas.find((x) => x.id === zid); if (!z || !forma) return false;
+      this.snapshot();
+      z.croquis = { vertices: forma.vertices, paredes: forma.paredes, huecos: [] }; z.croquisL = [];
+      z.huecos = (z.huecos || []).filter((h) => !h.cq);
+      z.area = null; z.perimetro = null; z.tramos = []; delete z.rect; delete z.planta;
+      delete (z.skip || {}).planta;
+      this.g.cPaso = null; this.save();
+      const n = forma.paredes.length;
+      return this.siguiente(n + ' paredes.');
+    }
+    /** «Volver a dibujar»: se borra la forma y las medidas de las paredes. */
+    quitarCroquis(zid) {
+      const z = this.toma.zonas.find((x) => x.id === zid); if (!z) return;
+      this.snapshot();
+      z.area = null; z.perimetro = null; z.tramos = []; delete z.rect; delete z.planta; delete z.croquis; delete z.croquisL; delete z.cqCalc; delete z.cqSel;
+      z.huecos = (z.huecos || []).filter((h) => !h.cq);
+      if (this.obra.plantas) delete this.obra.plantas[norm(z.nombre)];
+      if (z.skip) delete z.skip.planta;
+      this.g.cFoco = z.id; this.g.cPaso = null; this.regenerar();
+      return this.siguiente('Vale, dibújala de nuevo.');
+    }
+    /** Puerta o ventana garabateada sobre una pared del croquis (pulsar otra vez la quita). */
+    croquisHueco(zid, h) {
+      const z = this.toma.zonas.find((x) => x.id === zid); if (!z || !z.croquis) return;
+      const hs = z.croquis.huecos = z.croquis.huecos || [];
+      const ya = hs.findIndex((x) => x.pared === h.pared && Math.abs(x.t - h.t) < 0.12);
+      if (ya >= 0) { const id = hs[ya].id; hs.splice(ya, 1); z.huecos = (z.huecos || []).filter((x) => x.cq !== id); }
+      else {
+        const id = 'h' + Date.now().toString(36) + hs.length;
+        hs.push({ id, pared: h.pared, t: Math.round(h.t * 100) / 100, tipo: h.tipo });
+        (z.huecos = z.huecos || []).push({ tipo: h.tipo, uds: 1, an: null, al: h.tipo === 'puerta' ? 2.03 : null, cq: id, pared: h.pared });
+        z.huecosOk = true;
+      }
+      this.save();
+    }
+    /** «Cocina», «estoy en el baño», «dormitorio 2», «la fachada»: crea la estancia y pregunta su forma. */
+    estanciaDicha(n) {
+      const s = n.replace(/^(estoy en|estamos en|ahora|vamos (a|con)|empezamos (por|con)|seguimos (por|con)|pues|en)\s+/, '').replace(/^(el|la|los|las|un|una)\s+/, '').trim();
+      if (s.split(' ').length > 4) return null;
+      const EXT = /^(fachada|cubierta|tejado|piscina)\b/;
+      const INT = /^(salon|cocina|bano|aseo|dormitorio|habitacion|cuarto|pasillo|distribuidor|recibidor|entrada|hall|terraza|balcon|comedor|salon comedor|despacho|estudio|lavadero|lavanderia|trastero|garaje|vestidor|galeria|sala|salita|porche|buhardilla|sotano|atico|almacen|local|oficina|tienda|escalera|zona de dia|zona de noche|dormitorio principal|suite)\b/;
+      if (!INT.test(s) && !EXT.test(s)) return null;
+      const amb = /^piscina/.test(s) ? 'piscina' : /^(cubierta|tejado)/.test(s) ? 'cubierta' : /^fachada/.test(s) ? 'fachada' : 'interior';
+      let nom = amb === 'interior' ? estanciaName(s) : cap(s);
+      const zs = this.toma.zonas, igual = (x) => x.ambito === amb && norm(x.nombre) === norm(nom);
+      const ya = zs.find(igual);
+      if (ya && (ya.area != null || ya.altura || ya.trabajosOk || ya.croquis)) { // ya medida: es otra («dormitorio» → «Dormitorio 2»)
+        if (/\d$/.test(nom)) { this.g.cFoco = ya.id; this.g.cPaso = null; this.save(); this.siguiente('Volvemos a ' + art(ya.nombre) + '.'); return true; }
+        let k = 2; while (zs.some((x) => x.ambito === amb && norm(x.nombre) === norm(nom + ' ' + k))) k++;
+        nom = nom + ' ' + k;
+      }
+      this.snapshot();
+      const r = this.aplicarZona({ ref: '', ambito: amb, nombre: nom, tramos: [], huecos: [], faldones: [], equipos: [] });
+      const z = r && r.z; if (!z) return null;
+      this.g.cFin = false; this.g.cFoco = z.id; this.g.cZona = z.id; this.g.cPaso = null; this.save();
+      this.siguiente(z.nombre + '.', { avanza: true }); return true;
+    }
+    /** Pulsar el número de una pared: la siguiente medida dictada es para ella. */
+    elegirPared(zid, k) {
+      const z = this.toma.zonas.find((x) => x.id === zid); if (!z || !z.croquis) return;
+      z.cqSel = k; this.g.cFoco = z.id;
+      this.g.cPaso = { k: 'planta|' + z.id, qk: 'planta|' + z.id + '|p' + k, campo: 'planta', zid: z.id, texto: 'Pared ' + k + '.', preg: '' };
+      this.save();
+      return this.ask('Pared ' + k + '.', [], { voz: 'Pared ' + k + '.' });
+    }
+    /** Medidas de paredes dichas: se apuntan y, si ya cierra la forma, se calcula la planta. */
+    medirParedes(z, pares) {
+      this.snapshot();
+      const L = z.croquisL = (z.croquisL || []).slice(), n = z.croquis.paredes.length;
+      const dichas = [];
+      pares.forEach(([i, v]) => { if (i >= 0 && i < n && v >= 0.2 && v <= 60) { L[i] = v; dichas.push(i + 1); } });
+      delete z.cqSel;
+      if (!dichas.length) return null;
+      // si se corrige una pared ya calculada, se recalculan las demás calculadas
+      (z.cqCalc || []).forEach((k) => { if (!dichas.includes(k)) L[k - 1] = null; });
+      z.cqCalc = [];
+      const comp = Q.completar(z.croquis, L);
+      const eco = dichas.map((k) => 'pared ' + k + ', ' + fmt(L[k - 1])).join('; ');
+      if (!comp || L.filter((x) => x > 0).length < n - 2) { this.save(); this.io.croquis && this.io.croquis(z); return this.siguiente(cap(eco) + '.', { avanza: true }); }
+      z.croquisL = comp.largos; z.cqCalc = comp.calculadas;
+      const c = [], to = this.textoOrig; this.textoOrig = '';
+      this.planta(z, { tramos: Q.tramos(z.croquis, comp.largos) }, c);
+      this.textoOrig = to;
+      this.regenerar(); this.io.croquis && this.io.croquis(z);
+      let msg = cap(eco) + '. ' + (comp.calculadas.length ? 'Calculo ' + comp.calculadas.map((k) => 'la ' + k + ', ' + fmt(comp.largos[k - 1])).join(' y ') + '. ' : '') + fmt(z.area) + ' metros cuadrados.';
+      if (comp.descuadre > 0.05) msg += ' Ojo: no cierra por ' + fmt(comp.descuadre) + ' metros; revisa alguna pared.';
+      return this.siguiente(msg, { avanza: true });
+    }
+    /** «pared 1 cuatro veinte, pared 2 tres», o solo los números en orden. Devuelve [[índice, metros]…] o null. */
+    paredesDichas(text, z) {
+      const t = norm(text).replace(/\bparedes\b/g, 'pared');
+      const nv = (x) => (x >= 20 ? round2(x / 100) : x);
+      const resto = t.replace(/\b(pared|la|el|y|de|mide|son|es|metros?|m|con|luego|despues|otra|numero)\b/g, '').replace(/[\d.,\s]/g, '');
+      const W = /\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|quince|dieci\w*|veinti\w*)\b/g;
+      if (resto.replace(W, '').trim().length > 2) return null;
+      const out = [], trozos = t.split(/\bpared\b/);
+      let k = (z.cqSel > 0 ? z.cqSel : this.paredSiguiente(z)) - 1;
+      trozos.forEach((tr, i) => {
+        let s = tr.replace(/^[\s,.:]+/, '');
+        if (i > 0) {
+          const m = s.match(/^(\d{1,2}|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/);
+          if (!m) return;
+          const W2 = { uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12 };
+          k = (W2[m[1]] || +m[1]) - 1; s = s.slice(m[0].length);
+        }
+        (G.numeros(s) || []).filter((x) => x > 0).forEach((v) => { out.push([k, nv(v)]); k++; });
+      });
+      return out.length ? out : null;
+    }
     /** Respuestas simples a la pregunta en curso: sin esperar a la IA. */
     atajo(text, n) {
       const g = this.g, P = g.cPaso, z = P && P.zid ? this.toma.zonas.find((x) => x.id === P.zid) : null;
       const corta = n.split(' ').length <= 6;
       // Negativa completa («no», «no hay», «ninguna»): «no lo estás poniendo bien» NO es una negativa
       const NEG = /^(no|ninguna|ninguno|nada|no hay|no tiene|no lleva|sin huecos|ni puertas ni ventanas|nada mas|ninguna mas|no hay ninguna|no hay ninguno|no hay nada|no tiene ninguna|no tiene ninguno)$/;
-      if (/^(saltar|salta|siguiente|pasa|no lo se|no se|luego te lo digo|despues|siguiente (estancia|partida|pregunta|zona|habitacion|paso)|pasa a la siguiente|vamos a la siguiente|otra pregunta)$/.test(n) && P) {
+      // «Siguiente estancia»: lo que falte de esta queda pendiente y se pasa a otra
+      if (/^(siguiente (estancia|habitacion|zona)|otra (estancia|habitacion)|pasamos a otra|vamos a otra( estancia| habitacion)?|nueva estancia|medir otra|medir algo mas|seguimos midiendo)$/.test(n)) {
+        const zc = this.toma.zonas.find((x) => x.id === (g.cFoco || g.cZona));
+        if (zc) zc.skip = Object.assign({}, zc.skip, { planta: true, altura: true, trabajos: true, huecos: true, huecosMed: true });
+        g.cFin = false; g.cPaso = { k: 'nueva', campo: 'nueva', texto: '¿En qué estancia estás?' }; this.save();
+        return this.ask('¿En qué estancia estás?', this.chipsPaso({ campo: 'inicio' }));
+      }
+      // Nombre de estancia como respuesta a «¿En qué estancia estás?»: se crea al momento, sin IA
+      if (P && /^(inicio|nueva|mas)$/.test(P.campo) && this.estanciaDicha(n)) return true;
+      if (z && P.campo === 'planta' && z.ambito === 'interior') {
+        if (/^(es )?(rectangular|rectangulo|cuadrad[ao]|normal|un rectangulo|forma normal)$/.test(n)) return this.ponerCroquis(z.id, Q.rectangulo());
+        if (z.croquis && !/\bpor\b|\bx\b/.test(n)) { const pr = this.paredesDichas(text, z); if (pr) { const r = this.medirParedes(z, pr); if (r !== null) return r; } }
+      }
+      if (z && P.campo === 'huecos' && z.croquis && (z.croquis.huecos || []).length && /^(ya esta|ya estan|ya|listo|hecho|vale|ok|esas|esos|eso es todo|ya las he marcado|ya los he marcado|marcadas|siguiente)$/.test(n)) { z.huecosOk = true; this.save(); this.siguiente(''); return true; }
+      if (z && P.campo === 'huecoPos') {
+        const h = (z.huecos || []).find((x) => x.cq && x.an && x.dist == null), v = medidasDichas(text);
+        if (h && (NEG.test(n) || /^(no se|en medio|centrad[ao])$/.test(n))) { h.dist = /medio|centrad/.test(n) ? -1 : -2; this.save(); return this.siguiente(''); }
+        if (h && v && v.length === 1) { this.snapshot(); h.dist = v[0]; this.save(); this.io.croquis && this.io.croquis(z); return this.siguiente('A ' + fmt(v[0]) + ' de la esquina.', { avanza: true }); }
+      }
+      if (z && P.campo === 'huecosMed') {
+        const v = medidasDichas(text), h = (z.huecos || []).find((x) => (!x.an || !x.al) && (x.cq || this.necesitaHuecos(z))) || (z.huecos || []).find((x) => !x.an || !x.al);
+        if (h && v) {
+          this.snapshot();
+          if (v.length >= 2) { if (h.tipo === 'puerta') { h.an = Math.min(v[0], v[1]); h.al = Math.max(v[0], v[1]); } else { h.an = v[0]; h.al = v[1]; } } else if (h.tipo === 'puerta') h.an = v[0]; else return this.ask('Dime ancho por alto, por ejemplo «1,20 por 1,10».', [{ label: 'Saltar', value: 'saltar' }]);
+          if (!h.al && h.tipo === 'puerta') h.al = 2.03;
+          this.regenerar(); return this.siguiente(cap(h.tipo) + ' de ' + fmt(h.an) + ' por ' + fmt(h.al) + '.', { avanza: true });
+        }
+      }
+      if (/^(saltar|salta|siguiente|pasa|no lo se|no se|luego te lo digo|despues|siguiente (partida|pregunta|paso)|pasa a la siguiente|vamos a la siguiente|otra pregunta)$/.test(n) && P) {
         if (z) z.skip = Object.assign({}, z.skip, { [P.campo === 'med' ? 'med:' + P.preg : P.campo]: true });
         else if (P.preg) g.skipMed = Object.assign({}, g.skipMed, { [P.preg]: true });
         g.cPaso = null; this.save(); return this.siguiente('Vale, lo dejo pendiente.');
@@ -288,7 +448,6 @@
         if (g.cFin || (P && P.campo === 'med')) { if (z && P) z.skip = Object.assign({}, z.skip, { ['med:' + P.preg]: true }); return this.terminar('Genero con lo que tengo; lo que falte lo puedes completar después.'); }
         this.snapshot(); g.cFin = true; return this.siguiente();
       }
-      if (/^(medir algo mas|medir otra|otra estancia|seguimos midiendo)$/.test(n)) { g.cFin = false; g.cPaso = { k: 'nueva', campo: 'nueva', texto: '¿Qué estancia o zona medimos ahora?' }; this.save(); return this.ask('¿Qué estancia o zona medimos ahora?', this.chipsPaso({ campo: 'inicio' })); }
       if (P && P.campo === 'inicio' && /^(una |la |un |el )?(vivienda|piso|casa|reforma( integral)?|chalet|apartamento|toda la casa|todo el piso)$/.test(n)) {
         this.g.cTipo = 'vivienda'; g.cPaso = { k: 'nueva', campo: 'nueva', texto: '¿Por qué estancia empezamos?' }; this.save();
         return this.ask('Perfecto, una vivienda. ¿Por qué estancia empezamos?', this.chipsPaso({ campo: 'inicio' }));
@@ -304,7 +463,9 @@
       if (z && P.campo === 'planta') {
         const w = G.parseWalk(text);
         if (w && w.rect && !/[a-z]{4,}/.test(n.replace(/\b(por|x|metros?|de|con|mide|son|es|y|medio|rectangular|cuadrad[oa])\b/g, '').replace(/\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\b/g, ''))) {
-          this.snapshot(); const c = []; this.planta(z, { largo: w.rect[0], ancho: w.rect[1], tramos: [] }, c); this.regenerar();
+          this.snapshot(); const c = []; this.planta(z, { largo: w.rect[0], ancho: w.rect[1], tramos: [] }, c);
+          if (z.ambito === 'interior' && z.rect && Q && (!z.croquis || z.croquis.paredes.length === 4)) { z.croquis = Object.assign(Q.rectangulo(), { huecos: (z.croquis && z.croquis.huecos) || [] }); z.croquisL = [z.rect[0], z.rect[1], z.rect[0], z.rect[1]]; }
+          this.regenerar(); this.io.croquis && this.io.croquis(z);
           if (this.sketch && this.sketch.planta && this.io.sketch) this.io.sketch(plantaSVG(this.sketch.planta), 'Planta ' + this.sketch.nombre);
           return this.siguiente(z.nombre + ': ' + c.join(', ') + '.', { avanza: true });
         }

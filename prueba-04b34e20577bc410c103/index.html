@@ -456,6 +456,29 @@ ol.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column;
 .pmov { display: flex; gap: 4px; flex: none; }
 .pmov .iconbtn { font-size: 13px; }
 .capmov { gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+
+/* Croquis de la estancia (guiada rápida) */
+.croquis { margin-bottom: 12px; }
+.cq-tit { display: flex; flex-direction: column; gap: 2px; }
+.cq-tit span { color: var(--muted); font-size: 13px; }
+.cq-pad { width: 100%; height: 260px; border: 2px dashed var(--line); border-radius: 12px; touch-action: none; background: var(--bg, transparent); color: var(--accent, #e07a2f); }
+.cq-dib { width: 100%; touch-action: manipulation; cursor: pointer; }
+.cq-dib.modo { outline: 2px dashed var(--accent, #e07a2f); border-radius: 12px; }
+.croquis-svg { width: 100%; height: auto; display: block; }
+.croquis-svg .cq-suelo { fill: color-mix(in srgb, var(--accent, #e07a2f) 8%, transparent); stroke: none; }
+.croquis-svg .cq-pared { stroke: var(--fg); stroke-width: 4; stroke-linecap: round; }
+.croquis-svg .cq-pared.ok { stroke: var(--muted, #888); }
+.croquis-svg .cq-pared.act { stroke: var(--accent, #e07a2f); stroke-width: 7; }
+.croquis-svg .cq-n { font-size: 14px; font-weight: 700; fill: var(--fg); }
+.croquis-svg .cq-n.act { fill: var(--accent, #e07a2f); font-size: 17px; }
+.croquis-svg .cq-flecha { font-size: 13px; fill: var(--muted, #888); }
+.croquis-svg .cq-hueco { stroke-width: 8; stroke-linecap: butt; }
+.croquis-svg .cq-hueco.pue { stroke: #F59E0B; }
+.croquis-svg .cq-hueco.ven { stroke: #3a8ed8; }
+.croquis-svg .cq-cota { font-size: 11px; fill: var(--muted, #888); }
+.cq-bot { flex-wrap: wrap; gap: 6px; }
+.croquis-svg { max-height: 30vh; }
+.cq-pad { height: min(260px, 32vh); }
 </style>
 </head>
 <body>
@@ -5835,6 +5858,171 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
 })(typeof self !== 'undefined' ? self : this);
 </script>
 <script>/* ============================================================
+ * CROQUIS — forma de la estancia dibujada con el dedo.
+ * El trazo se simplifica y se endereza a ángulos rectos; las paredes se numeran
+ * en sentido horario empezando por la de arriba a la izquierda. Con las
+ * longitudes dictadas («pared 1 cuatro veinte…») salen los tramos con sus
+ * giros para el cálculo de la planta. Las dos últimas paredes se pueden
+ * calcular por cierre. Sin DOM: se prueba en Node.
+ * ============================================================ */
+(function (root) {
+  'use strict';
+
+  /** Douglas-Peucker: quita los puntos que sobran del trazo. */
+  function simplificar(pts, eps) {
+    if (pts.length < 3) return pts.slice();
+    const d = (p, a, b) => { const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1; return Math.abs(dy * p.x - dx * p.y + b.x * a.y - b.y * a.x) / L; };
+    let max = 0, idx = 0;
+    for (let i = 1; i < pts.length - 1; i++) { const v = d(pts[i], pts[0], pts[pts.length - 1]); if (v > max) { max = v; idx = i; } }
+    if (max <= eps) return [pts[0], pts[pts.length - 1]];
+    return simplificar(pts.slice(0, idx + 1), eps).slice(0, -1).concat(simplificar(pts.slice(idx), eps));
+  }
+  const area2 = (v) => v.reduce((a, p, i) => { const q = v[(i + 1) % v.length]; return a + (p.x * q.y - q.x * p.y); }, 0);
+
+  /**
+   * Trazo libre → polígono de ángulos rectos.
+   * Devuelve { vertices:[{x,y}], paredes:[{n, dir:'H'|'V', giro:'derecha'|'izquierda'}] } en sentido horario
+   * (coordenadas de pantalla, y hacia abajo), o null si no sale una forma cerrada razonable.
+   */
+  function enderezar(trazo) {
+    if (!trazo || trazo.length < 6) return null;
+    const xs = trazo.map((p) => p.x), ys = trazo.map((p) => p.y);
+    const diag = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    if (diag < 20) return null;
+    // Trazo cerrado: se parte por el punto más lejano del inicio y se simplifica cada mitad
+    let far = 0, fd = 0; trazo.forEach((p, i) => { const d = Math.hypot(p.x - trazo[0].x, p.y - trazo[0].y); if (d > fd) { fd = d; far = i; } });
+    const ida = simplificar(trazo.slice(0, far + 1), diag * 0.06), vuelta = simplificar(trazo.slice(far).concat([trazo[0]]), diag * 0.06);
+    let pts = ida.slice(0, -1).concat(vuelta);
+    if (pts.length > 2 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < diag * 0.25) pts = pts.slice(0, -1);
+    // Segmentos con su dirección dominante; los consecutivos con la misma dirección se juntan
+    let seg = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length], dx = b.x - a.x, dy = b.y - a.y;
+      if (Math.hypot(dx, dy) < diag * 0.05) continue;
+      const dir = Math.abs(dx) >= Math.abs(dy) ? 'H' : 'V';
+      const prev = seg[seg.length - 1];
+      if (prev && prev.dir === dir) { prev.pts.push(b); continue; }
+      seg.push({ dir, pts: [a, b] });
+    }
+    if (seg.length > 1 && seg[0].dir === seg[seg.length - 1].dir) { const u = seg.pop(); seg[0].pts = u.pts.concat(seg[0].pts); }
+    if (seg.length < 4 || seg.length % 2) return null;
+    // Cada horizontal a su y media, cada vertical a su x media; los vértices, en los cruces
+    seg.forEach((s) => { s.c = s.dir === 'H' ? s.pts.reduce((a, p) => a + p.y, 0) / s.pts.length : s.pts.reduce((a, p) => a + p.x, 0) / s.pts.length; });
+    let v = seg.map((s, i) => { const t = seg[(i + 1) % seg.length]; return s.dir === 'H' ? { x: t.c, y: s.c } : { x: s.c, y: t.c }; });
+    // Sentido horario en pantalla (área con y hacia abajo positiva)
+    let dirs = seg.map((s) => s.dir);
+    if (area2(v) < 0) { v = v.slice().reverse(); dirs = dirs.slice(); }
+    // Paredes = lados entre vértices consecutivos; la 1.ª, la de arriba a la izquierda
+    const lados = v.map((p, i) => ({ a: p, b: v[(i + 1) % v.length] }));
+    let ini = 0, mejor = Infinity;
+    lados.forEach((l, i) => { if (Math.abs(l.a.y - l.b.y) > 1e-6) return; const k = Math.min(l.a.y, l.b.y) * 10 + Math.min(l.a.x, l.b.x) * 0.01; if (k < mejor) { mejor = k; ini = i; } });
+    const orden = lados.slice(ini).concat(lados.slice(0, ini));
+    const verts = orden.map((l) => l.a);
+    const paredes = orden.map((l, i) => {
+      const s = orden[(i + 1) % orden.length];
+      const cr = (l.b.x - l.a.x) * (s.b.y - s.a.y) - (l.b.y - l.a.y) * (s.b.x - s.a.x);
+      return { n: i + 1, dir: Math.abs(l.a.y - l.b.y) < 1e-6 ? 'H' : 'V', giro: cr > 0 ? 'derecha' : 'izquierda' };
+    });
+    return { vertices: verts, paredes };
+  }
+
+  /** Rectángulo de plantilla (paredes 1-4). */
+  function rectangulo() {
+    const vertices = [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 3 }, { x: 0, y: 3 }];
+    return { vertices, paredes: [1, 2, 3, 4].map((n) => ({ n, dir: n % 2 ? 'H' : 'V', giro: 'derecha' })) };
+  }
+
+  /**
+   * Longitudes que faltan por cierre: en una forma de ángulos rectos, las horizontales «hacia la derecha»
+   * suman lo mismo que «hacia la izquierda», y lo mismo las verticales. Con todas menos una de cada
+   * dirección, la que falta sale sola. Devuelve { largos:[…], calculadas:[nº…], descuadre } o null.
+   */
+  function completar(forma, largos) {
+    const n = forma.paredes.length, L = largos.slice(0, n);
+    // sentido de cada pared (+1/-1) a partir de los vértices del croquis
+    const sg = forma.paredes.map((p, i) => { const a = forma.vertices[i], b = forma.vertices[(i + 1) % n]; return p.dir === 'H' ? Math.sign(b.x - a.x) : Math.sign(b.y - a.y); });
+    const calculadas = [];
+    ['H', 'V'].forEach((d) => {
+      const idx = forma.paredes.map((p, i) => (p.dir === d ? i : -1)).filter((i) => i >= 0);
+      const faltan = idx.filter((i) => !(L[i] > 0));
+      if (faltan.length === 1) {
+        const i = faltan[0], s = idx.filter((j) => j !== i).reduce((a, j) => a + sg[j] * L[j], 0), v = Math.round(Math.abs(s) * 100) / 100;
+        if (v > 0 && Math.sign(-s) === sg[i]) { L[i] = v; calculadas.push(i + 1); }
+      }
+    });
+    if (L.some((x) => !(x > 0))) return null;
+    const cierre = (d) => Math.abs(forma.paredes.reduce((a, p, i) => a + (p.dir === d ? sg[i] * L[i] : 0), 0));
+    return { largos: L, calculadas, descuadre: Math.round(Math.max(cierre('H'), cierre('V')) * 100) / 100 };
+  }
+
+  /** Tramos para el cálculo de la planta (formato de la toma: {largo, giro, angulo}). */
+  const tramos = (forma, largos) => forma.paredes.map((p, i) => ({ largo: largos[i], giro: p.giro, angulo: 90 }));
+
+  /** Pared y posición (0-1 a lo largo) más cercanas a un punto del dibujo, en coordenadas del croquis. */
+  function paredEn(forma, p) {
+    const v = forma.vertices; let mejor = null;
+    forma.paredes.forEach((pa, i) => {
+      const a = v[i], b = v[(i + 1) % v.length], dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2)), d = Math.hypot(a.x + t * dx - p.x, a.y + t * dy - p.y);
+      if (!mejor || d < mejor.d) mejor = { pared: i + 1, t, d };
+    });
+    return mejor;
+  }
+  /** Dibujo SVG con las paredes numeradas (la siguiente a medir, resaltada), las medidas dichas y los huecos con sus cotas. */
+  /** Escala del dibujo (viewBox 300×220) para una forma. */
+  function marco(forma) {
+    const v = forma.vertices, xs = v.map((p) => p.x), ys = v.map((p) => p.y);
+    const minx = Math.min(...xs), maxx = Math.max(...xs), miny = Math.min(...ys), maxy = Math.max(...ys);
+    const W = 300, H = 220, m = 34, k = Math.min((W - 2 * m) / ((maxx - minx) || 1), (H - 2 * m) / ((maxy - miny) || 1));
+    return { minx, maxx, miny, maxy, W, H, m, k };
+  }
+  /** Punto del dibujo (coordenadas del viewBox) → coordenadas del croquis. */
+  function desdeSVG(forma, x, y) { const f = marco(forma); return { x: (x - f.m) / f.k + f.minx, y: (y - f.m) / f.k + f.miny, k: f.k }; }
+  function svg(forma, largos, siguiente, huecos) {
+    const v = forma.vertices, { minx, maxx, miny, maxy, W, H, m, k } = marco(forma);
+    const P = (p) => ({ x: m + (p.x - minx) * k, y: m + (p.y - miny) * k });
+    const cx = (minx + maxx) / 2, cy = (miny + maxy) / 2;
+    let h = '<svg class="croquis-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Croquis con ' + v.length + ' paredes numeradas">';
+    h += '<polygon points="' + v.map((p) => { const q = P(p); return q.x.toFixed(1) + ',' + q.y.toFixed(1); }).join(' ') + '" class="cq-suelo"/>';
+    forma.paredes.forEach((pa, i) => {
+      const a = P(v[i]), b = P(v[(i + 1) % v.length]), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      // etiqueta hacia fuera de la estancia
+      const ox = pa.dir === 'V' ? (v[i].x < cx ? -1 : 1) : 0, oy = pa.dir === 'H' ? (v[i].y < cy ? -1 : 1) : 0;
+      const act = siguiente === i + 1, dicho = largos && largos[i] > 0;
+      h += '<line x1="' + a.x.toFixed(1) + '" y1="' + a.y.toFixed(1) + '" x2="' + b.x.toFixed(1) + '" y2="' + b.y.toFixed(1) + '" class="cq-pared' + (act ? ' act' : dicho ? ' ok' : '') + '"/>';
+      const tx = mx + ox * 18, ty = my + oy * 16 + 4;
+      h += '<text x="' + tx.toFixed(1) + '" y="' + ty.toFixed(1) + '" class="cq-n' + (act ? ' act' : '') + '" text-anchor="middle">' + (dicho ? (i + 1) + ': ' + String(Math.round(largos[i] * 100) / 100).replace('.', ',') : 'P' + (i + 1)) + '</text>';
+    });
+    // Puertas y ventanas: hueco sobre la pared y, con medidas, tres cotas (esquina · hueco · resto)
+    (huecos || []).forEach((hu) => {
+      const i = hu.pared - 1; if (i < 0 || i >= v.length) return;
+      const a = P(v[i]), b = P(v[(i + 1) % v.length]), Lp = largos && largos[i] > 0 ? largos[i] : null;
+      let t0, t1;
+      if (Lp && hu.an) { const w = Math.min(1, hu.an / Lp); const ini = hu.dist >= 0 ? Math.min(1 - w, hu.dist / Lp) : (hu.t != null ? Math.max(0, Math.min(1 - w, hu.t - w / 2)) : (1 - w) / 2); t0 = ini; t1 = ini + w; }
+      else { const c = hu.t != null ? hu.t : 0.5; t0 = Math.max(0, c - 0.08); t1 = Math.min(1, c + 0.08); }
+      const q = (t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      const p0 = q(t0), p1 = q(t1);
+      h += '<line x1="' + p0.x.toFixed(1) + '" y1="' + p0.y.toFixed(1) + '" x2="' + p1.x.toFixed(1) + '" y2="' + p1.y.toFixed(1) + '" class="cq-hueco ' + (hu.tipo === 'ventana' ? 'ven' : 'pue') + '"/>';
+      const pa = forma.paredes[i], ox = pa.dir === 'V' ? (v[i].x < cx ? 1 : -1) : 0, oy = pa.dir === 'H' ? (v[i].y < cy ? 1 : -1) : 0; // cotas hacia dentro
+      const cota = (ta, tb, txt) => { const m1 = q((ta + tb) / 2); h += '<text x="' + (m1.x + ox * 14).toFixed(1) + '" y="' + (m1.y + oy * 12 + 3).toFixed(1) + '" class="cq-cota" text-anchor="middle">' + txt + '</text>'; };
+      const f = (x) => String(Math.round(x * 100) / 100).replace('.', ',');
+      if (Lp && hu.an) {
+        cota(t0, t1, f(hu.an));
+        if (hu.dist >= 0) { if (hu.dist > 0.05) cota(0, t0, f(hu.dist)); const r = Lp - hu.dist - hu.an; if (r > 0.05) cota(t1, 1, f(r)); }
+      } else cota(t0, t1, hu.tipo === 'ventana' ? 'V' : 'P');
+    });
+    // flecha del sentido de numeración en la pared 1 (si no hay huecos encima)
+    const a0 = P(v[0]), b0 = P(v[1 % v.length]);
+    if (!(huecos || []).some((x) => x.pared === 1)) h += '<text x="' + ((a0.x + b0.x) / 2).toFixed(1) + '" y="' + ((a0.y + b0.y) / 2 + 16).toFixed(1) + '" class="cq-flecha" text-anchor="middle">→</text>';
+    return h + '</svg>';
+  }
+
+  const api = { enderezar, rectangulo, completar, tramos, svg, simplificar, paredEn, desdeSVG };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.Croquis = api;
+})(typeof self !== 'undefined' ? self : this);
+</script>
+<script>/* ============================================================
  * MODO CONVERSACIÓN
  * El usuario cuenta la obra a su manera (en desorden: medidas, huecos,
  * trabajos, patologías…). La IA traduce cada frase a cambios en la toma
@@ -5848,6 +6036,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   const E = root.Engine || (typeof require !== 'undefined' ? require('./engine.js') : null);
   const G = root.Guia || (typeof require !== 'undefined' ? require('./guia.js') : null);
   const { norm, fmt, round2, calcPlanta, plantaSVG, estanciaName } = E;
+  const Q = root.Croquis || (typeof require !== 'undefined' ? require('./croquis.js') : null);
   const cap = (s) => { s = (s || '').trim(); return s ? s[0].toUpperCase() + s.slice(1) : s; };
   const plural = (n, s, p) => (Math.abs(n) === 1 ? s : (p || s + 's'));
   const rectTramos = (a, b) => [a, b, a, b].map((l) => ({ l, giro: 'derecha', ang: 90 }));
@@ -5931,7 +6120,8 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       if (!z || !/^(interior|cubierta|piscina)$/.test(z.ambito)) return false;
       if (z.area == null && !(z.tramos || []).length) return false;
       this.snapshot();
-      z.area = null; z.perimetro = null; z.tramos = []; delete z.rect; delete z.planta;
+      z.area = null; z.perimetro = null; z.tramos = []; delete z.rect; delete z.planta; delete z.croquis; delete z.croquisL; delete z.cqCalc;
+      if (z.huecos) z.huecos = z.huecos.filter((h) => !h.cq);
       if (this.obra.plantas) delete this.obra.plantas[norm(z.nombre)];
       this.g.cFoco = z.id; this.g.cPaso = null;
       this.regenerar();
@@ -5955,11 +6145,13 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
         const a = z.ambito;
         const p = (campo) => ({ campo, z });
         if (a === 'interior') {
+          // Guiada rápida: estancia → forma y paredes → altura → trabajos; huecos solo si hay que descontarlos
           if (z.area == null && !sk(z, 'planta')) return p('planta');
           if (!z.altura && !sk(z, 'altura')) return p('altura');
-          if (!z.huecosOk && !sk(z, 'huecos')) return p('huecos');
-          if ((z.huecos || []).some((h) => !h.an || !h.al) && !sk(z, 'huecosMed')) return p('huecosMed');
           if (!z.trabajosOk && !sk(z, 'trabajos')) return p('trabajos');
+          if (!z.huecosOk && !sk(z, 'huecos') && this.necesitaHuecos(z)) return p('huecos');
+          if ((z.huecos || []).some((h) => (!h.an || !h.al) && (h.cq || this.necesitaHuecos(z))) && !sk(z, 'huecosMed')) return p('huecosMed');
+          if ((z.huecos || []).some((h) => h.cq && h.an && h.dist == null) && !sk(z, 'huecoPos')) return p('huecoPos');
         } else if (a === 'fachada') {
           if ((!z.ancho || !z.alto) && !sk(z, 'fachada')) return p('fachada');
           if (!z.huecosOk && !sk(z, 'ventanas')) return p('ventanas');
@@ -5988,12 +6180,14 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       const z = a.z, A = z ? art(z.nombre) : '', breve = this.io.breve && this.io.breve();
       const de = z ? (A.startsWith('el ') ? 'del ' + A.slice(3) : 'de ' + A) : '';
       switch (a.campo) {
-        case 'inicio': return breve ? '¿Qué medimos?' : '¿Qué vamos a medir? Dime por dónde empezamos: una estancia, la fachada, la cubierta, una piscina… y cuéntame lo que veas.';
-        case 'planta': return z.ambito === 'piscina' ? '¿Qué medidas interiores tiene ' + A + '? Largo por ancho.' : breve ? '¿Medidas ' + de + '?' : '¿Qué medidas tiene ' + A + '? Largo por ancho, o pared a pared con los giros.';
-        case 'altura': return '¿Qué altura tiene ' + A + '?';
-        case 'huecos': return breve ? '¿Puertas y ventanas?' : '¿Qué puertas y ventanas tiene ' + A + ', con sus medidas?';
-        case 'huecosMed': { const h = (z.huecos || []).find((x) => !x.an || !x.al); return '¿Qué medidas tiene la ' + (h.bal ? 'balconera' : h.tipo) + ' ' + de + '?'; }
-        case 'trabajos': return breve ? '¿Qué se hace en ' + A + '?' : '¿Qué hay que hacer en ' + A + '?';
+        case 'inicio': return '¿En qué estancia estás?';
+        case 'planta': if (z.ambito === 'interior') { const k = this.paredSiguiente(z); return z.croquis ? (k === 1 ? 'Dime las paredes en orden: pared 1…' : 'Pared ' + k + '.') : 'Dibuja la forma con el dedo, o dime «4 por 3».'; }
+          return z.ambito === 'piscina' ? '¿Qué medidas interiores tiene ' + A + '? Largo por ancho.' : breve ? '¿Medidas ' + de + '?' : '¿Qué medidas tiene ' + A + '? Largo por ancho, o pared a pared con los giros.';
+        case 'altura': return '¿Altura?';
+        case 'huecos': return z.croquis ? '¿Puertas y ventanas? Márcalas en el croquis, dímelas con medidas, o «ninguna».' : '¿Puertas y ventanas para descontar? Con medidas, o «ninguna».';
+        case 'huecoPos': { const h = z.huecos.find((x) => x.cq && x.an && x.dist == null), np = z.croquis ? z.croquis.paredes.length : 4; return '¿A qué distancia está la ' + h.tipo + ' de la esquina con la pared ' + (h.pared === 1 ? np : h.pared - 1) + '?'; }
+        case 'huecosMed': { const h = (z.huecos || []).find((x) => (!x.an || !x.al) && (x.cq || this.necesitaHuecos(z))) || (z.huecos || []).find((x) => !x.an || !x.al); if (h.cq) return '¿Medidas de la ' + h.tipo + ' de la pared ' + h.pared + '?' + (h.tipo === 'puerta' ? ' El ancho basta.' : ' Ancho por alto.'); return '¿Qué medidas tiene la ' + (h.bal ? 'balconera' : h.tipo) + ' ' + de + '?'; }
+        case 'trabajos': return '¿Qué trabajos hay que hacer?';
         case 'fachada': return '¿Qué ancho y qué alto tiene ' + A + '?';
         case 'ventanas': return '¿Qué ventanas tiene ' + A + '? Dime cuántas de cada tipo y sus medidas, o «ninguna».';
         case 'cubTipo': return '¿' + cap(A) + ' es plana o inclinada?';
@@ -6002,19 +6196,22 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
         case 'fon': return '¿Qué aparatos lleva ' + A + '? Inodoro, lavabo, ducha o bañera, fregadero, lavadora…';
         case 'ele': return '¿Cuántos puntos de luz y enchufes lleva ' + A + '? O dime «según normativa».';
         case 'med': return a.preg;
-        case 'mas': return breve ? '¿Algo más, o generamos las mediciones?' : '¿Qué más medimos? Otra estancia, la fachada, la cubierta, las instalaciones… o dime «genera las mediciones».';
+        case 'mas': return '¿Siguiente estancia? Dime cuál, o «genera las mediciones».';
         default: return '';
       }
     }
     chipsPaso(a) {
       const C = (xs) => xs.map((x) => (typeof x === 'string' ? { label: x, value: x } : x));
       switch (a.campo) {
-        case 'inicio': return C(['Salón', 'Cocina', 'Baño', 'Fachada', 'Cubierta', 'Piscina']);
-        case 'huecos': case 'ventanas': return C([{ label: 'Ninguna', value: 'ninguna' }]);
+        case 'inicio': case 'nueva': return C(['Salón', 'Cocina', 'Baño', 'Dormitorio', 'Pasillo', 'Terraza', 'Fachada', 'Cubierta']);
+        case 'planta': return a.z && a.z.ambito === 'interior' && !a.z.croquis ? C([{ label: 'Rectangular', value: 'rectangular' }]) : [];
+        case 'huecos': return a.z && a.z.croquis && (a.z.croquis.huecos || []).length ? C([{ label: 'Ya están marcadas', value: 'ya estan' }]) : C(['Ninguna']);
+        case 'huecoPos': return C([{ label: 'Centrada', value: 'centrada' }, { label: 'No sé', value: 'no se' }]);
+        case 'ventanas': return C([{ label: 'Ninguna', value: 'ninguna' }]);
         case 'trabajos': return C([{ label: 'Nada', value: 'nada' }, { label: 'Lo elijo en pantalla', value: 'lo elijo en pantalla' }]);
         case 'cubTipo': return C(['Plana', 'Inclinada']);
         case 'ele': return C([{ label: 'Según normativa', value: 'según normativa' }]);
-        case 'mas': return C(['Otra estancia', 'Instalaciones', 'Fachada', { label: 'Generar mediciones', value: 'genera las mediciones' }]);
+        case 'mas': return C(['Salón', 'Cocina', 'Baño', 'Dormitorio', { label: 'Generar mediciones', value: 'genera las mediciones' }]);
         default: return [];
       }
     }
@@ -6108,13 +6305,164 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       return this.ask((pre ? pre + ' ' : '') + 'Mediciones generadas: ' + n + ' ' + plural(n, 'partida') + '. Revísalas en pantalla, exporta el PDF o dime qué más medimos.',
         [{ label: 'Exportar PDF', value: 'exporta el pdf' }, { label: 'Compartir archivos', value: 'compartir los archivos' }, { label: 'Ver trabajos', value: 'ver trabajos' }, { label: 'Medir algo más', value: 'medir algo mas' }]);
     }
+    /* ---- Guiada rápida con croquis ---- */
+    /** ¿Hace falta preguntar puertas y ventanas? Solo si hay un trabajo de paredes/rodapié en la estancia que las descuente. */
+    necesitaHuecos(z) {
+      const sel = G.seleccion(this.obra);
+      return G.trabajosPara(this.obra).some((w) => /^(paredes|rodapie)$/.test(w.regla) && sel[w.id] && sel[w.id].on && (sel[w.id].zonas || []).includes(z.id) && (!G.descuenta || G.descuenta(z, this.obra, Object.assign({}, w, sel[w.id]))));
+    }
+    /** Nº de la siguiente pared sin medida (1…). */
+    paredSiguiente(z) {
+      const n = z.croquis ? z.croquis.paredes.length : 0, L = z.croquisL || [];
+      for (let i = 0; i < n; i++) if (!(L[i] > 0)) return i + 1;
+      return n + 1;
+    }
+    /** Forma dibujada (o plantilla): se guarda y se piden las paredes. */
+    ponerCroquis(zid, forma) {
+      const z = this.toma.zonas.find((x) => x.id === zid); if (!z || !forma) return false;
+      this.snapshot();
+      z.croquis = { vertices: forma.vertices, paredes: forma.paredes, huecos: [] }; z.croquisL = [];
+      z.huecos = (z.huecos || []).filter((h) => !h.cq);
+      z.area = null; z.perimetro = null; z.tramos = []; delete z.rect; delete z.planta;
+      delete (z.skip || {}).planta;
+      this.g.cPaso = null; this.save();
+      const n = forma.paredes.length;
+      return this.siguiente(n + ' paredes.');
+    }
+    /** «Volver a dibujar»: se borra la forma y las medidas de las paredes. */
+    quitarCroquis(zid) {
+      const z = this.toma.zonas.find((x) => x.id === zid); if (!z) return;
+      this.snapshot();
+      z.area = null; z.perimetro = null; z.tramos = []; delete z.rect; delete z.planta; delete z.croquis; delete z.croquisL; delete z.cqCalc; delete z.cqSel;
+      z.huecos = (z.huecos || []).filter((h) => !h.cq);
+      if (this.obra.plantas) delete this.obra.plantas[norm(z.nombre)];
+      if (z.skip) delete z.skip.planta;
+      this.g.cFoco = z.id; this.g.cPaso = null; this.regenerar();
+      return this.siguiente('Vale, dibújala de nuevo.');
+    }
+    /** Puerta o ventana garabateada sobre una pared del croquis (pulsar otra vez la quita). */
+    croquisHueco(zid, h) {
+      const z = this.toma.zonas.find((x) => x.id === zid); if (!z || !z.croquis) return;
+      const hs = z.croquis.huecos = z.croquis.huecos || [];
+      const ya = hs.findIndex((x) => x.pared === h.pared && Math.abs(x.t - h.t) < 0.12);
+      if (ya >= 0) { const id = hs[ya].id; hs.splice(ya, 1); z.huecos = (z.huecos || []).filter((x) => x.cq !== id); }
+      else {
+        const id = 'h' + Date.now().toString(36) + hs.length;
+        hs.push({ id, pared: h.pared, t: Math.round(h.t * 100) / 100, tipo: h.tipo });
+        (z.huecos = z.huecos || []).push({ tipo: h.tipo, uds: 1, an: null, al: h.tipo === 'puerta' ? 2.03 : null, cq: id, pared: h.pared });
+        z.huecosOk = true;
+      }
+      this.save();
+    }
+    /** «Cocina», «estoy en el baño», «dormitorio 2», «la fachada»: crea la estancia y pregunta su forma. */
+    estanciaDicha(n) {
+      const s = n.replace(/^(estoy en|estamos en|ahora|vamos (a|con)|empezamos (por|con)|seguimos (por|con)|pues|en)\s+/, '').replace(/^(el|la|los|las|un|una)\s+/, '').trim();
+      if (s.split(' ').length > 4) return null;
+      const EXT = /^(fachada|cubierta|tejado|piscina)\b/;
+      const INT = /^(salon|cocina|bano|aseo|dormitorio|habitacion|cuarto|pasillo|distribuidor|recibidor|entrada|hall|terraza|balcon|comedor|salon comedor|despacho|estudio|lavadero|lavanderia|trastero|garaje|vestidor|galeria|sala|salita|porche|buhardilla|sotano|atico|almacen|local|oficina|tienda|escalera|zona de dia|zona de noche|dormitorio principal|suite)\b/;
+      if (!INT.test(s) && !EXT.test(s)) return null;
+      const amb = /^piscina/.test(s) ? 'piscina' : /^(cubierta|tejado)/.test(s) ? 'cubierta' : /^fachada/.test(s) ? 'fachada' : 'interior';
+      let nom = amb === 'interior' ? estanciaName(s) : cap(s);
+      const zs = this.toma.zonas, igual = (x) => x.ambito === amb && norm(x.nombre) === norm(nom);
+      const ya = zs.find(igual);
+      if (ya && (ya.area != null || ya.altura || ya.trabajosOk || ya.croquis)) { // ya medida: es otra («dormitorio» → «Dormitorio 2»)
+        if (/\d$/.test(nom)) { this.g.cFoco = ya.id; this.g.cPaso = null; this.save(); this.siguiente('Volvemos a ' + art(ya.nombre) + '.'); return true; }
+        let k = 2; while (zs.some((x) => x.ambito === amb && norm(x.nombre) === norm(nom + ' ' + k))) k++;
+        nom = nom + ' ' + k;
+      }
+      this.snapshot();
+      const r = this.aplicarZona({ ref: '', ambito: amb, nombre: nom, tramos: [], huecos: [], faldones: [], equipos: [] });
+      const z = r && r.z; if (!z) return null;
+      this.g.cFin = false; this.g.cFoco = z.id; this.g.cZona = z.id; this.g.cPaso = null; this.save();
+      this.siguiente(z.nombre + '.', { avanza: true }); return true;
+    }
+    /** Pulsar el número de una pared: la siguiente medida dictada es para ella. */
+    elegirPared(zid, k) {
+      const z = this.toma.zonas.find((x) => x.id === zid); if (!z || !z.croquis) return;
+      z.cqSel = k; this.g.cFoco = z.id;
+      this.g.cPaso = { k: 'planta|' + z.id, qk: 'planta|' + z.id + '|p' + k, campo: 'planta', zid: z.id, texto: 'Pared ' + k + '.', preg: '' };
+      this.save();
+      return this.ask('Pared ' + k + '.', [], { voz: 'Pared ' + k + '.' });
+    }
+    /** Medidas de paredes dichas: se apuntan y, si ya cierra la forma, se calcula la planta. */
+    medirParedes(z, pares) {
+      this.snapshot();
+      const L = z.croquisL = (z.croquisL || []).slice(), n = z.croquis.paredes.length;
+      const dichas = [];
+      pares.forEach(([i, v]) => { if (i >= 0 && i < n && v >= 0.2 && v <= 60) { L[i] = v; dichas.push(i + 1); } });
+      delete z.cqSel;
+      if (!dichas.length) return null;
+      // si se corrige una pared ya calculada, se recalculan las demás calculadas
+      (z.cqCalc || []).forEach((k) => { if (!dichas.includes(k)) L[k - 1] = null; });
+      z.cqCalc = [];
+      const comp = Q.completar(z.croquis, L);
+      const eco = dichas.map((k) => 'pared ' + k + ', ' + fmt(L[k - 1])).join('; ');
+      if (!comp || L.filter((x) => x > 0).length < n - 2) { this.save(); this.io.croquis && this.io.croquis(z); return this.siguiente(cap(eco) + '.', { avanza: true }); }
+      z.croquisL = comp.largos; z.cqCalc = comp.calculadas;
+      const c = [], to = this.textoOrig; this.textoOrig = '';
+      this.planta(z, { tramos: Q.tramos(z.croquis, comp.largos) }, c);
+      this.textoOrig = to;
+      this.regenerar(); this.io.croquis && this.io.croquis(z);
+      let msg = cap(eco) + '. ' + (comp.calculadas.length ? 'Calculo ' + comp.calculadas.map((k) => 'la ' + k + ', ' + fmt(comp.largos[k - 1])).join(' y ') + '. ' : '') + fmt(z.area) + ' metros cuadrados.';
+      if (comp.descuadre > 0.05) msg += ' Ojo: no cierra por ' + fmt(comp.descuadre) + ' metros; revisa alguna pared.';
+      return this.siguiente(msg, { avanza: true });
+    }
+    /** «pared 1 cuatro veinte, pared 2 tres», o solo los números en orden. Devuelve [[índice, metros]…] o null. */
+    paredesDichas(text, z) {
+      const t = norm(text).replace(/\bparedes\b/g, 'pared');
+      const nv = (x) => (x >= 20 ? round2(x / 100) : x);
+      const resto = t.replace(/\b(pared|la|el|y|de|mide|son|es|metros?|m|con|luego|despues|otra|numero)\b/g, '').replace(/[\d.,\s]/g, '');
+      const W = /\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|quince|dieci\w*|veinti\w*)\b/g;
+      if (resto.replace(W, '').trim().length > 2) return null;
+      const out = [], trozos = t.split(/\bpared\b/);
+      let k = (z.cqSel > 0 ? z.cqSel : this.paredSiguiente(z)) - 1;
+      trozos.forEach((tr, i) => {
+        let s = tr.replace(/^[\s,.:]+/, '');
+        if (i > 0) {
+          const m = s.match(/^(\d{1,2}|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)\b/);
+          if (!m) return;
+          const W2 = { uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12 };
+          k = (W2[m[1]] || +m[1]) - 1; s = s.slice(m[0].length);
+        }
+        (G.numeros(s) || []).filter((x) => x > 0).forEach((v) => { out.push([k, nv(v)]); k++; });
+      });
+      return out.length ? out : null;
+    }
     /** Respuestas simples a la pregunta en curso: sin esperar a la IA. */
     atajo(text, n) {
       const g = this.g, P = g.cPaso, z = P && P.zid ? this.toma.zonas.find((x) => x.id === P.zid) : null;
       const corta = n.split(' ').length <= 6;
       // Negativa completa («no», «no hay», «ninguna»): «no lo estás poniendo bien» NO es una negativa
       const NEG = /^(no|ninguna|ninguno|nada|no hay|no tiene|no lleva|sin huecos|ni puertas ni ventanas|nada mas|ninguna mas|no hay ninguna|no hay ninguno|no hay nada|no tiene ninguna|no tiene ninguno)$/;
-      if (/^(saltar|salta|siguiente|pasa|no lo se|no se|luego te lo digo|despues|siguiente (estancia|partida|pregunta|zona|habitacion|paso)|pasa a la siguiente|vamos a la siguiente|otra pregunta)$/.test(n) && P) {
+      // «Siguiente estancia»: lo que falte de esta queda pendiente y se pasa a otra
+      if (/^(siguiente (estancia|habitacion|zona)|otra (estancia|habitacion)|pasamos a otra|vamos a otra( estancia| habitacion)?|nueva estancia|medir otra|medir algo mas|seguimos midiendo)$/.test(n)) {
+        const zc = this.toma.zonas.find((x) => x.id === (g.cFoco || g.cZona));
+        if (zc) zc.skip = Object.assign({}, zc.skip, { planta: true, altura: true, trabajos: true, huecos: true, huecosMed: true });
+        g.cFin = false; g.cPaso = { k: 'nueva', campo: 'nueva', texto: '¿En qué estancia estás?' }; this.save();
+        return this.ask('¿En qué estancia estás?', this.chipsPaso({ campo: 'inicio' }));
+      }
+      // Nombre de estancia como respuesta a «¿En qué estancia estás?»: se crea al momento, sin IA
+      if (P && /^(inicio|nueva|mas)$/.test(P.campo) && this.estanciaDicha(n)) return true;
+      if (z && P.campo === 'planta' && z.ambito === 'interior') {
+        if (/^(es )?(rectangular|rectangulo|cuadrad[ao]|normal|un rectangulo|forma normal)$/.test(n)) return this.ponerCroquis(z.id, Q.rectangulo());
+        if (z.croquis && !/\bpor\b|\bx\b/.test(n)) { const pr = this.paredesDichas(text, z); if (pr) { const r = this.medirParedes(z, pr); if (r !== null) return r; } }
+      }
+      if (z && P.campo === 'huecos' && z.croquis && (z.croquis.huecos || []).length && /^(ya esta|ya estan|ya|listo|hecho|vale|ok|esas|esos|eso es todo|ya las he marcado|ya los he marcado|marcadas|siguiente)$/.test(n)) { z.huecosOk = true; this.save(); this.siguiente(''); return true; }
+      if (z && P.campo === 'huecoPos') {
+        const h = (z.huecos || []).find((x) => x.cq && x.an && x.dist == null), v = medidasDichas(text);
+        if (h && (NEG.test(n) || /^(no se|en medio|centrad[ao])$/.test(n))) { h.dist = /medio|centrad/.test(n) ? -1 : -2; this.save(); return this.siguiente(''); }
+        if (h && v && v.length === 1) { this.snapshot(); h.dist = v[0]; this.save(); this.io.croquis && this.io.croquis(z); return this.siguiente('A ' + fmt(v[0]) + ' de la esquina.', { avanza: true }); }
+      }
+      if (z && P.campo === 'huecosMed') {
+        const v = medidasDichas(text), h = (z.huecos || []).find((x) => (!x.an || !x.al) && (x.cq || this.necesitaHuecos(z))) || (z.huecos || []).find((x) => !x.an || !x.al);
+        if (h && v) {
+          this.snapshot();
+          if (v.length >= 2) { if (h.tipo === 'puerta') { h.an = Math.min(v[0], v[1]); h.al = Math.max(v[0], v[1]); } else { h.an = v[0]; h.al = v[1]; } } else if (h.tipo === 'puerta') h.an = v[0]; else return this.ask('Dime ancho por alto, por ejemplo «1,20 por 1,10».', [{ label: 'Saltar', value: 'saltar' }]);
+          if (!h.al && h.tipo === 'puerta') h.al = 2.03;
+          this.regenerar(); return this.siguiente(cap(h.tipo) + ' de ' + fmt(h.an) + ' por ' + fmt(h.al) + '.', { avanza: true });
+        }
+      }
+      if (/^(saltar|salta|siguiente|pasa|no lo se|no se|luego te lo digo|despues|siguiente (partida|pregunta|paso)|pasa a la siguiente|vamos a la siguiente|otra pregunta)$/.test(n) && P) {
         if (z) z.skip = Object.assign({}, z.skip, { [P.campo === 'med' ? 'med:' + P.preg : P.campo]: true });
         else if (P.preg) g.skipMed = Object.assign({}, g.skipMed, { [P.preg]: true });
         g.cPaso = null; this.save(); return this.siguiente('Vale, lo dejo pendiente.');
@@ -6124,7 +6472,6 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
         if (g.cFin || (P && P.campo === 'med')) { if (z && P) z.skip = Object.assign({}, z.skip, { ['med:' + P.preg]: true }); return this.terminar('Genero con lo que tengo; lo que falte lo puedes completar después.'); }
         this.snapshot(); g.cFin = true; return this.siguiente();
       }
-      if (/^(medir algo mas|medir otra|otra estancia|seguimos midiendo)$/.test(n)) { g.cFin = false; g.cPaso = { k: 'nueva', campo: 'nueva', texto: '¿Qué estancia o zona medimos ahora?' }; this.save(); return this.ask('¿Qué estancia o zona medimos ahora?', this.chipsPaso({ campo: 'inicio' })); }
       if (P && P.campo === 'inicio' && /^(una |la |un |el )?(vivienda|piso|casa|reforma( integral)?|chalet|apartamento|toda la casa|todo el piso)$/.test(n)) {
         this.g.cTipo = 'vivienda'; g.cPaso = { k: 'nueva', campo: 'nueva', texto: '¿Por qué estancia empezamos?' }; this.save();
         return this.ask('Perfecto, una vivienda. ¿Por qué estancia empezamos?', this.chipsPaso({ campo: 'inicio' }));
@@ -6140,7 +6487,9 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       if (z && P.campo === 'planta') {
         const w = G.parseWalk(text);
         if (w && w.rect && !/[a-z]{4,}/.test(n.replace(/\b(por|x|metros?|de|con|mide|son|es|y|medio|rectangular|cuadrad[oa])\b/g, '').replace(/\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\b/g, ''))) {
-          this.snapshot(); const c = []; this.planta(z, { largo: w.rect[0], ancho: w.rect[1], tramos: [] }, c); this.regenerar();
+          this.snapshot(); const c = []; this.planta(z, { largo: w.rect[0], ancho: w.rect[1], tramos: [] }, c);
+          if (z.ambito === 'interior' && z.rect && Q && (!z.croquis || z.croquis.paredes.length === 4)) { z.croquis = Object.assign(Q.rectangulo(), { huecos: (z.croquis && z.croquis.huecos) || [] }); z.croquisL = [z.rect[0], z.rect[1], z.rect[0], z.rect[1]]; }
+          this.regenerar(); this.io.croquis && this.io.croquis(z);
           if (this.sketch && this.sketch.planta && this.io.sketch) this.io.sketch(plantaSVG(this.sketch.planta), 'Planta ' + this.sketch.nombre);
           return this.siguiente(z.nombre + ': ' + c.join(', ') + '.', { avanza: true });
         }
@@ -8207,7 +8556,7 @@ window.MEDICIONA_CLOUD = { url: "https://jdkgowutdtlaitszckjo.supabase.co", anon
   };
 })(typeof self !== 'undefined' ? self : this);
 </script>
-<script>window.FRASES_VOZ = ["Cuéntame la obra: por dónde empezamos y qué hay que hacer.","Vale, te pregunto yo.","Vale, cuéntamelo a tu manera; te pregunto solo lo que falte.","Aquí tienes los trabajos anotados. Puedes marcar o desmarcar los que quieras y seguir hablando.","Para la conversación libre necesito la IA: entra en tu cuenta y comprueba la conexión. Mientras tanto puedo preguntarte yo paso a paso.","¿Qué medimos?","¿Qué vamos a medir? Dime por dónde empezamos: una estancia, la fachada, la cubierta, una piscina… y cuéntame lo que veas.","¿Puertas y ventanas?","¿Qué más medimos? Otra estancia, la fachada, la cubierta, las instalaciones… o dime genera las mediciones.","Vale, lo dejo pendiente.","¿Qué estancia o zona medimos ahora?","¿Por qué estancia empezamos?","Perfecto, una vivienda. ¿Por qué estancia empezamos?","Sin huecos.","Te los dejo en pantalla para que los marques.","Vale, no hay.","Todavía no tengo nada anotado. Cuéntame por dónde empezamos.","Vale, lo quito.","Deshecho: he quitado lo último que anoté.","No ha cambiado nada en la medición.","No ha cambiado nada en la medición. Dime el número de la partida y qué hay que cambiar.","Vale, te pregunto yo. Lo anotado se queda.","Dime cada pared en metros, en el sentido de las agujas del reloj, y hacia dónde giras: por ejemplo 4 metros, derecha, 3 metros, derecha. Si la estancia es rectangular, basta con 4 por 3.","Seguimos con la medición guiada.","Vale, dejamos de medir. Lo anotado se queda.","Vale, salimos del asistente. No hay nada medido todavía.","Vale, modo breve.","Vale, te lo explico todo.","Vale, no cambio nada. Dímelo de otra forma o di atrás.","Vale, lo dejo como estaba.","Vale, dejo el asistente guiado. Puedes dictarme trabajos y medidas libremente, o decir medir otra zona para volver a empezar.","Sigue, te escucho.","Vale, no anoto esa reparación.","He deshecho la última respuesta.","Respóndeme a la pregunta.","Lo pongo desglosado por fases; si lo prefieres en una partida, di una sola partida la próxima vez.","Para no atascarnos, lo dejo sin anotar. Puedes decírmelo luego.","Para no atascarnos, volvemos al paso anterior.","Este dato no se puede saltar.","Vale, dímelo otra vez.","¿Qué partida añado? Dime el trabajo, por ejemplo armario empotrado.","¿Cuántas vigas hay en esa situación, contando esta?","¿Cuántos pilares hay en esa situación, contando este?","¿De qué es la humedad? Por capilaridad, que sube desde el suelo; por condensación, con manchas y moho; o por filtración, que entra agua.","¿Lo pongo desglosado por fases, una partida por cada trabajo, o en una sola partida que lo incluya todo?","¿Qué vamos a medir? Una vivienda o reforma integral, una estancia, instalaciones, una fachada, una cubierta u otra cosa.","Dime solo el tipo de trabajo: vivienda, estancia, instalaciones, fachada, cubierta u otra cosa.","Perfecto, una vivienda. Iremos estancia por estancia.","Perfecto, una estancia.","Perfecto, una piscina.","De acuerdo. Cuéntame qué vamos a medir: el elemento, dónde está y sus medidas, y te iré guiando.","De acuerdo. Dime el primer trabajo a medir, por ejemplo picado de azulejos, y después sus medidas.","¿Siguiente estancia?","¿Qué estancia?","¿Cuál es la siguiente estancia?","Dime el nombre de la estancia, por ejemplo salón, baño 1 o dormitorio principal.","Paredes con sus giros, o largo por ancho.","Dame la longitud de las paredes en el sentido de las agujas del reloj, diciendo el giro, normalmente 90 grados, y hacia qué lado. Dime también si hay puertas o ventanas. Si es rectangular, basta con 4 por 3.","Dime el largo por el ancho, por ejemplo 4 por 3.","Dime la superficie y el perímetro, por ejemplo superficie 18 y perímetro 17.","Empezamos de nuevo.","¿Y la superficie del suelo, en metros cuadrados?","¿Y el perímetro, en metros?","Dime solo la altura en metros, por ejemplo 2,60 o dos sesenta.","Sin altura por ahora: las paredes quedarán pendientes de altura.","La planta ya está cerrada.","¿Alguna más?","¿Puertas o ventanas? Con medidas, o ninguna.","¿Alguna puerta o ventana más?","Dime cada hueco así: una puerta de 0,82 por 2,03 o dos ventanas de 1,20 por 1,10. Si son como los de otra estancia: la puerta y la ventana iguales que el salón. Si no hay ninguno, di ninguna.","Vale, los huecos se descuentan de las paredes.","Todavía no hay huecos en otras estancias.","Se descuentan de las paredes.","¿Otra estancia, instalaciones o trabajos?","Dime el nombre de la siguiente estancia, o elegir trabajos si ya has medido todas.","Muy bien.","Di correcto o el número total de puertas de paso, por ejemplo son 5.","¿Cuántas puertas de paso hay en total?","Di sí, todas, no o cuántas se cambian, por ejemplo cambiamos 3.","¿Cuántas cambiamos?","Anoto el cambio de todas: desmontaje y puerta nueva.","¿Medimos también las instalaciones en esta misma medición? Fontanería, electricidad o las dos.","Di fontanería, electricidad, las dos o no.","Dime dos medidas separadas por por, por ejemplo 30 por 30.","Di desglosado o una sola partida.","Dime solo el número.","Dejo esa reparación sin anotar.","Vale, no lo anoto.","Di sí para eliminarla o no para dejarla.","No la elimino.","Di usar la de la base o crear nueva.","Dime la unidad: unidades, metros, metros cuadrados o metros cúbicos.","Dime los nombres separados por y, por ejemplo salón y dormitorio 1, o en todas.","Marca los trabajos y di generar.","Ahora elige en la pantalla los trabajos que vamos a hacer en cada capítulo. Puedes añadir partidas de la base de datos. Cuando termines, pulsa Generar mediciones o dímelo.","Marca los trabajos en la pantalla, o dímelos, por ejemplo solado de gres y pintura. Después di generar mediciones.","Ya estamos en los trabajos.","¿Qué medimos ahora? Otra estancia, instalaciones, una fachada o una cubierta.","Di otra estancia, instalaciones, fachada, cubierta o volver a los trabajos.","Dime solo cuántas unidades.","Dime los metros, por ejemplo 4,50, o varios tramos: 2 tramos de 3.","Dime las medidas en metros separadas por por, por ejemplo 3,20 por 2,60.","Sin medición.","Lo dejo para luego.","¿Otra fachada?","Fachadas: nombre, ancho y alto.","¿Otra fachada? Dímela, o di ya está.","Perfecto. Ve diciéndome las fachadas: puedes numerarlas o darles una referencia, con el ancho y el alto. Si tiene la misma altura que la anterior, di misma que la anterior. Por ejemplo: fachada norte, 12 por 7.","Dime el nombre de la fachada, el ancho y el alto en metros: fachada principal 12 por 7. Si la altura es la misma que la anterior: fachada lateral 8, misma altura.","O di misma que la anterior.","¿Descontamos las ventanas?","Respóndeme sí o no: ¿restamos las ventanas de la superficie de las fachadas?","Sin descontar ventanas.","Dime cuántos tipos de ventana distintos hay en esta fachada, contando como un tipo las que tienen las mismas medidas.","Dime cuántas ventanas hay de ese tipo y su ancho por alto: 3 de 1,20 por 1,40.","¿Qué otra cubierta medimos? Dime su nombre.","¿Qué cubierta vamos a medir? Dime un nombre, por ejemplo cubierta principal.","Dime solo un nombre para la cubierta, por ejemplo cubierta principal o tejado norte.","Cubierta plana.","Cubierta inclinada.","¿Es plana o inclinada?","Dime plana o inclinada.","Paredes del antepecho con giros, o largo por ancho.","Ve dándome las medidas de las paredes del antepecho, el ángulo aproximado del giro y hacia dónde gira. Con eso hago el croquis y calculo la superficie. Si es rectangular, basta con 8 por 6.","Dime la superficie y el perímetro, por ejemplo superficie 48 y perímetro 28.","¿Y la superficie?","¿Y el perímetro?","La impermeabilización tiene que remontar el antepecho al menos 20 centímetros. ¿Cuánto lo remontamos?","Dime la altura del remonte en centímetros, por ejemplo 20 centímetros.","Pongo 20 centímetros.","El mínimo son 20 centímetros: pongo 0,20.","¿Otro faldón?","Cada faldón: ancho por largo en planta.","¿Otro faldón? Dímelo, o di ya está.","Dame el ancho y el largo de cada faldón medidos en planta, por ejemplo faldón sur 8 por 4. Aplico un 1,05 para obtener la verdadera magnitud; si conoces la pendiente, dímela.","Dime cada faldón con su ancho por largo en planta: faldón norte 8 por 4. Si sabes la pendiente: pendiente 30 por ciento.","Vale, quito ese hueco.","Vale, olvido esa fachada.","He quitado el tipo de ventana anterior. Dímelo otra vez.","Largo por ancho de la piscina, o las paredes con sus giros.","Dime las medidas interiores de la piscina: si es rectangular, largo por ancho, por ejemplo 8 por 4. Si tiene otra forma, ve dándome las paredes con el giro.","Dime el largo por el ancho de la piscina, por ejemplo 6 por 3. O las paredes con sus giros, o superficie 18 y perímetro 18.","¿Profundidad? Si varía, la menor y la mayor.","¿Qué profundidad tiene? Si varía, dime la menor y la mayor, por ejemplo 1,40 y 1,60.","Dime la profundidad en metros, por ejemplo 1,50, o la menor y la mayor: 1,40 y 1,60.","¿Medimos otra piscina o elegimos los trabajos?","Di otra piscina o elegir trabajos.","¿Medimos otra cubierta o elegimos los trabajos?","Di otra cubierta o elegir trabajos.","¿Qué instalación? Fontanería, electricidad u otra.","Dime fontanería, electricidad, las dos u otra.","De acuerdo. Cuéntame qué instalación es y qué elementos lleva, con sus cantidades o medidas, y lo voy anotando.","¿Cuántos puntos de solo agua fría tiene?","¿Cuántos puntos de agua fría y caliente tiene?","¿El inodoro es suspendido?","¿Reducido o normal?","¿Plato de ducha o bañera?","¿Se prevé mampara?","¿Tiene bidé?","¿Lleva toma para lavadora?","¿Y toma para lavavajillas?","¿Otra estancia con agua, o ya está?","¿Qué estancia con agua?","Baño, cocina, lavadero u otra.","Dime el tipo de estancia: baño, cocina, lavadero u otra.","Fontanería anotada.","¿Cuál? Dime el nombre de la estancia y, si quieres, qué aparatos o puntos de agua lleva.","Dime el nombre, por ejemplo cuarto de instalaciones, y qué lleva: un fregadero y una toma de lavadora.","Dime solo el número de puntos, por ejemplo dos.","Respóndeme sí o no.","Electricidad. ¿Se coloca un cuadro eléctrico nuevo?","Respóndeme sí o no: ¿lleva cuadro eléctrico nuevo?","¿Siguiente estancia? O di ya está.","¿Por qué estancia empezamos la electricidad?","Dime el nombre de la estancia, por ejemplo salón o dormitorio 1; o ya está si has terminado.","Electricidad anotada.","¿Puntos de luz?","¿Cuántos puntos de luz? Si quieres, di según normativa y pongo el mínimo del reglamento.","Dime el número de puntos de luz, o según normativa.","¿Tomas de corriente?","¿Cuántas tomas de corriente?","Dime el número de enchufes, o según normativa.","¿Lleva placa de cocción u horno eléctrico?","¿Qué tomas especiales lleva? Lavadora, lavavajillas o termo; o ninguna.","Dime cuáles: lavadora, lavavajillas, termo, o ninguna.","¿De qué capítulo es?","¿Con medios manuales o mecánicos?","¿Con recuperación del material o sin recuperación?","¿Con carga manual, mecánica o sin carga?","¿Interior o exterior?","¿Es en paredes o en techo?","¿Qué tipo de apertura?","¿Cuántas hojas?","¿De qué intensidad?","¿Cuántas unidades?","Esta partida es por unidades, descarto las medidas sobrantes.","Solo necesito la cantidad, descarto el resto.","Descarto las medidas sobrantes.","Obra creada.","Cancelado. ¿Qué medimos?","Dime el trabajo a medir.","En pausa. Toca el micro cuando quieras seguir.","Medición libre. Dime el primer trabajo a medir.","¿En qué estancia estamos?","¿Qué estancia? Dime su nombre, por ejemplo: baño, dormitorio 2.","Primero dime a qué partida descuento el hueco.","Primero dime el trabajo a medir; luego te ayudo con la forma de la sala.","Elige qué archivos quieres y pulsa Compartir.","Elige qué archivos quieres recibir y pulsa Enviar.","Generando el Excel de mediciones.","Generando el BC3 de mediciones.","Generando el PDF de mediciones.","¿Algo más?","De acuerdo. ¿Pasamos a otra estancia o terminamos la medición?","Partida cerrada. Dime el siguiente trabajo.","Dime el perímetro de las paredes en metros, por ejemplo perímetro 14,20. También puedes darme cada pared una a una. Después te pido la altura.","Dime la altura, por ejemplo: 2,60.","Vale, sin altura de momento.","¿Igual que antes, o otra distinta?","Perfecto, misma partida.","Estas son las opciones. ¿Cuál?","Pongo la más habitual.","La IA no responde ahora mismo; sigo en modo básico.","Creo que es esta.","¿Es esa partida? Di sí o no.","No tengo otra parecida. Dímela con otras palabras, o di crear nueva.","¿Mismas medidas o nuevas?","Vale, cambio la partida.","¿Aplico las mismas superficies o medimos aparte?","Primero dime la partida a la que copio las medidas.","Primero dime la partida destino.","Vamos a crear la partida nueva.","No encuentro esa partida en la base de datos. Vamos a crearla.","¿Unidades, metros, metros cuadrados o metros cúbicos?","¿Se mide en paredes, en suelo o en techo?","¿Paredes, suelo o techo?","Dime la siguiente medida, un hueco a descontar, o di \"siguiente partida\".","¿Otra medida?","¿Son centímetros o metros?","Todavía no hay partidas medidas.","No he entendido el valor.","No existe esa línea.","No la borro.","Partida borrada. Puedes decir \"deshacer\".","El micrófono está bloqueado dentro de esta ventana. Abre la app desde su propia dirección (https) en Chrome o Safari. Mientras, puedes escribir.","El navegador ha denegado el micrófono. Actívalo en el candado de la barra de direcciones › Permisos › Micrófono, y vuelve a tocar el micro.","El dictado no está disponible en esta vista. Usa el teclado o abre la app en Chrome.","El reconocimiento de voz de este navegador necesita conexión a internet. Sin cobertura, usa el teclado.","No se detecta micrófono en este dispositivo.","Aún no tienes obras. Vuelve al inicio y empieza una medición o una certificación.","Administrador: uso ilimitado y sin pagos.","Plan Pro: mediciones ilimitadas.","Plan gratuito: la primera medición es gratis; después, pago por medición o suscripción.","Mediciona instalada. Ábrela desde el icono de tu pantalla de inicio.","Abre esta web en Chrome (Android) o Safari (iPhone) para instalarla.","Última partida del presupuesto.","No tengo permiso para el micrófono. Actívalo en los ajustes del navegador.","En pausa.","Grabación terminada.","No reconozco el formato de este PDF. Entra en tu cuenta para que lo lea la IA, o usa el BC3 del presupuesto.","El PDF pesa más de 20 MB.","El presupuesto es muy largo: revisa que estén todos los capítulos al final.","No he encontrado partidas en el archivo.","No entiendo las medidas. Escribe 4 por 3 o las paredes con sus giros.","Sugerencia enviada. ¡Gracias!","Abriendo tu correo para enviar la sugerencia. ¡Gracias!","El NIF / CIF no es válido. Revísalo.","Si existe una cuenta con ese correo, te hemos enviado un enlace para crear una contraseña nueva.","El NIF / CIF no es válido. Revísalo (letra o dígito de control).","Escribe la dirección completa de la empresa.","Cuenta creada. ¡Bienvenido a Mediciona!","Hay cambios que aún no se han subido a la nube (sin conexión). Si cierras sesión ahora se perderán. ¿Cerrar igualmente?","Correo reenviado. Revisa también Spam y Promociones.","Escribe los dos precios, por ejemplo 0,10 y 0,40.","Todavía no hay conversación registrada en esta obra.","Vale, recupero la partida.","¿Borrar la grabación y su transcripción? Lo ya medido en la obra no se toca.","Activa la voz natural en Ajustes y entra con tu cuenta.","¿Borrar esta base de datos importada?","Hola, soy el asistente de Mediciona. Dime la partida y vamos midiendo.","¿Se nota que te pregunto?","Así sueno ahora.","Hola, así suena esta voz. ¿Seguimos midiendo?","Ya es la primera del capítulo.","Ya es la última del capítulo.","Ya es el primer capítulo.","Ya es el último capítulo.","No he encontrado partidas en ese archivo.","El archivo no es una copia válida.","Elige al menos un archivo.","Este dispositivo no deja compartir estos archivos: los he descargado.","Archivos descargados.","Para enviar los archivos a tu correo, entra en tu cuenta.","Suma y sigue ......","Suma anterior ......","Dentro de la app de Claude el micrófono no está disponible. Para medir por voz abre la app desde su propia dirección en Chrome (Android) o Safari (iPhone). Aquí puedes escribir."];</script>
+<script>window.FRASES_VOZ = ["Cuéntame la obra: por dónde empezamos y qué hay que hacer.","Vale, te pregunto yo.","Vale, cuéntamelo a tu manera; te pregunto solo lo que falte.","Aquí tienes los trabajos anotados. Puedes marcar o desmarcar los que quieras y seguir hablando.","Para la conversación libre necesito la IA: entra en tu cuenta y comprueba la conexión. Mientras tanto puedo preguntarte yo paso a paso.","¿En qué estancia estás?","¿Altura?","¿Puertas y ventanas? Márcalas en el croquis, dímelas con medidas, o ninguna.","¿Puertas y ventanas para descontar? Con medidas, o ninguna.","¿Qué trabajos hay que hacer?","Vale, dibújala de nuevo.","Dime ancho por alto, por ejemplo 1,20 por 1,10.","Vale, lo dejo pendiente.","¿Por qué estancia empezamos?","Perfecto, una vivienda. ¿Por qué estancia empezamos?","Sin huecos.","Te los dejo en pantalla para que los marques.","Vale, no hay.","Todavía no tengo nada anotado. Cuéntame por dónde empezamos.","Vale, lo quito.","Deshecho: he quitado lo último que anoté.","No ha cambiado nada en la medición.","No ha cambiado nada en la medición. Dime el número de la partida y qué hay que cambiar.","Vale, te pregunto yo. Lo anotado se queda.","Dime cada pared en metros, en el sentido de las agujas del reloj, y hacia dónde giras: por ejemplo 4 metros, derecha, 3 metros, derecha. Si la estancia es rectangular, basta con 4 por 3.","Seguimos con la medición guiada.","Vale, dejamos de medir. Lo anotado se queda.","Vale, salimos del asistente. No hay nada medido todavía.","Vale, modo breve.","Vale, te lo explico todo.","Vale, no cambio nada. Dímelo de otra forma o di atrás.","Vale, lo dejo como estaba.","Vale, dejo el asistente guiado. Puedes dictarme trabajos y medidas libremente, o decir medir otra zona para volver a empezar.","Sigue, te escucho.","Vale, no anoto esa reparación.","He deshecho la última respuesta.","Respóndeme a la pregunta.","Lo pongo desglosado por fases; si lo prefieres en una partida, di una sola partida la próxima vez.","Para no atascarnos, lo dejo sin anotar. Puedes decírmelo luego.","Para no atascarnos, volvemos al paso anterior.","Este dato no se puede saltar.","Vale, dímelo otra vez.","¿Qué partida añado? Dime el trabajo, por ejemplo armario empotrado.","¿Cuántas vigas hay en esa situación, contando esta?","¿Cuántos pilares hay en esa situación, contando este?","¿De qué es la humedad? Por capilaridad, que sube desde el suelo; por condensación, con manchas y moho; o por filtración, que entra agua.","¿Lo pongo desglosado por fases, una partida por cada trabajo, o en una sola partida que lo incluya todo?","¿Qué medimos?","¿Qué vamos a medir? Una vivienda o reforma integral, una estancia, instalaciones, una fachada, una cubierta u otra cosa.","Dime solo el tipo de trabajo: vivienda, estancia, instalaciones, fachada, cubierta u otra cosa.","Perfecto, una vivienda. Iremos estancia por estancia.","Perfecto, una estancia.","Perfecto, una piscina.","De acuerdo. Cuéntame qué vamos a medir: el elemento, dónde está y sus medidas, y te iré guiando.","De acuerdo. Dime el primer trabajo a medir, por ejemplo picado de azulejos, y después sus medidas.","¿Siguiente estancia?","¿Qué estancia?","¿Cuál es la siguiente estancia?","Dime el nombre de la estancia, por ejemplo salón, baño 1 o dormitorio principal.","Paredes con sus giros, o largo por ancho.","Dame la longitud de las paredes en el sentido de las agujas del reloj, diciendo el giro, normalmente 90 grados, y hacia qué lado. Dime también si hay puertas o ventanas. Si es rectangular, basta con 4 por 3.","Dime el largo por el ancho, por ejemplo 4 por 3.","Dime la superficie y el perímetro, por ejemplo superficie 18 y perímetro 17.","Empezamos de nuevo.","¿Y la superficie del suelo, en metros cuadrados?","¿Y el perímetro, en metros?","Dime solo la altura en metros, por ejemplo 2,60 o dos sesenta.","Sin altura por ahora: las paredes quedarán pendientes de altura.","La planta ya está cerrada.","¿Alguna más?","¿Puertas o ventanas? Con medidas, o ninguna.","¿Alguna puerta o ventana más?","Dime cada hueco así: una puerta de 0,82 por 2,03 o dos ventanas de 1,20 por 1,10. Si son como los de otra estancia: la puerta y la ventana iguales que el salón. Si no hay ninguno, di ninguna.","Vale, los huecos se descuentan de las paredes.","Todavía no hay huecos en otras estancias.","Se descuentan de las paredes.","¿Otra estancia, instalaciones o trabajos?","Dime el nombre de la siguiente estancia, o elegir trabajos si ya has medido todas.","Muy bien.","Di correcto o el número total de puertas de paso, por ejemplo son 5.","¿Cuántas puertas de paso hay en total?","Di sí, todas, no o cuántas se cambian, por ejemplo cambiamos 3.","¿Cuántas cambiamos?","Anoto el cambio de todas: desmontaje y puerta nueva.","¿Medimos también las instalaciones en esta misma medición? Fontanería, electricidad o las dos.","Di fontanería, electricidad, las dos o no.","Dime dos medidas separadas por por, por ejemplo 30 por 30.","Di desglosado o una sola partida.","Dime solo el número.","Dejo esa reparación sin anotar.","Vale, no lo anoto.","Di sí para eliminarla o no para dejarla.","No la elimino.","Di usar la de la base o crear nueva.","Dime la unidad: unidades, metros, metros cuadrados o metros cúbicos.","Dime los nombres separados por y, por ejemplo salón y dormitorio 1, o en todas.","Marca los trabajos y di generar.","Ahora elige en la pantalla los trabajos que vamos a hacer en cada capítulo. Puedes añadir partidas de la base de datos. Cuando termines, pulsa Generar mediciones o dímelo.","Marca los trabajos en la pantalla, o dímelos, por ejemplo solado de gres y pintura. Después di generar mediciones.","Ya estamos en los trabajos.","¿Qué medimos ahora? Otra estancia, instalaciones, una fachada o una cubierta.","Di otra estancia, instalaciones, fachada, cubierta o volver a los trabajos.","Dime solo cuántas unidades.","Dime los metros, por ejemplo 4,50, o varios tramos: 2 tramos de 3.","Dime las medidas en metros separadas por por, por ejemplo 3,20 por 2,60.","Sin medición.","Lo dejo para luego.","¿Otra fachada?","Fachadas: nombre, ancho y alto.","¿Otra fachada? Dímela, o di ya está.","Perfecto. Ve diciéndome las fachadas: puedes numerarlas o darles una referencia, con el ancho y el alto. Si tiene la misma altura que la anterior, di misma que la anterior. Por ejemplo: fachada norte, 12 por 7.","Dime el nombre de la fachada, el ancho y el alto en metros: fachada principal 12 por 7. Si la altura es la misma que la anterior: fachada lateral 8, misma altura.","O di misma que la anterior.","¿Descontamos las ventanas?","Respóndeme sí o no: ¿restamos las ventanas de la superficie de las fachadas?","Sin descontar ventanas.","Dime cuántos tipos de ventana distintos hay en esta fachada, contando como un tipo las que tienen las mismas medidas.","Dime cuántas ventanas hay de ese tipo y su ancho por alto: 3 de 1,20 por 1,40.","¿Qué otra cubierta medimos? Dime su nombre.","¿Qué cubierta vamos a medir? Dime un nombre, por ejemplo cubierta principal.","Dime solo un nombre para la cubierta, por ejemplo cubierta principal o tejado norte.","Cubierta plana.","Cubierta inclinada.","¿Es plana o inclinada?","Dime plana o inclinada.","Paredes del antepecho con giros, o largo por ancho.","Ve dándome las medidas de las paredes del antepecho, el ángulo aproximado del giro y hacia dónde gira. Con eso hago el croquis y calculo la superficie. Si es rectangular, basta con 8 por 6.","Dime la superficie y el perímetro, por ejemplo superficie 48 y perímetro 28.","¿Y la superficie?","¿Y el perímetro?","La impermeabilización tiene que remontar el antepecho al menos 20 centímetros. ¿Cuánto lo remontamos?","Dime la altura del remonte en centímetros, por ejemplo 20 centímetros.","Pongo 20 centímetros.","El mínimo son 20 centímetros: pongo 0,20.","¿Otro faldón?","Cada faldón: ancho por largo en planta.","¿Otro faldón? Dímelo, o di ya está.","Dame el ancho y el largo de cada faldón medidos en planta, por ejemplo faldón sur 8 por 4. Aplico un 1,05 para obtener la verdadera magnitud; si conoces la pendiente, dímela.","Dime cada faldón con su ancho por largo en planta: faldón norte 8 por 4. Si sabes la pendiente: pendiente 30 por ciento.","Vale, quito ese hueco.","Vale, olvido esa fachada.","He quitado el tipo de ventana anterior. Dímelo otra vez.","Largo por ancho de la piscina, o las paredes con sus giros.","Dime las medidas interiores de la piscina: si es rectangular, largo por ancho, por ejemplo 8 por 4. Si tiene otra forma, ve dándome las paredes con el giro.","Dime el largo por el ancho de la piscina, por ejemplo 6 por 3. O las paredes con sus giros, o superficie 18 y perímetro 18.","¿Profundidad? Si varía, la menor y la mayor.","¿Qué profundidad tiene? Si varía, dime la menor y la mayor, por ejemplo 1,40 y 1,60.","Dime la profundidad en metros, por ejemplo 1,50, o la menor y la mayor: 1,40 y 1,60.","¿Medimos otra piscina o elegimos los trabajos?","Di otra piscina o elegir trabajos.","¿Medimos otra cubierta o elegimos los trabajos?","Di otra cubierta o elegir trabajos.","¿Qué instalación? Fontanería, electricidad u otra.","Dime fontanería, electricidad, las dos u otra.","De acuerdo. Cuéntame qué instalación es y qué elementos lleva, con sus cantidades o medidas, y lo voy anotando.","¿Cuántos puntos de solo agua fría tiene?","¿Cuántos puntos de agua fría y caliente tiene?","¿El inodoro es suspendido?","¿Reducido o normal?","¿Plato de ducha o bañera?","¿Se prevé mampara?","¿Tiene bidé?","¿Lleva toma para lavadora?","¿Y toma para lavavajillas?","¿Otra estancia con agua, o ya está?","¿Qué estancia con agua?","Baño, cocina, lavadero u otra.","Dime el tipo de estancia: baño, cocina, lavadero u otra.","Fontanería anotada.","¿Cuál? Dime el nombre de la estancia y, si quieres, qué aparatos o puntos de agua lleva.","Dime el nombre, por ejemplo cuarto de instalaciones, y qué lleva: un fregadero y una toma de lavadora.","Dime solo el número de puntos, por ejemplo dos.","Respóndeme sí o no.","Electricidad. ¿Se coloca un cuadro eléctrico nuevo?","Respóndeme sí o no: ¿lleva cuadro eléctrico nuevo?","¿Siguiente estancia? O di ya está.","¿Por qué estancia empezamos la electricidad?","Dime el nombre de la estancia, por ejemplo salón o dormitorio 1; o ya está si has terminado.","Electricidad anotada.","¿Puntos de luz?","¿Cuántos puntos de luz? Si quieres, di según normativa y pongo el mínimo del reglamento.","Dime el número de puntos de luz, o según normativa.","¿Tomas de corriente?","¿Cuántas tomas de corriente?","Dime el número de enchufes, o según normativa.","¿Lleva placa de cocción u horno eléctrico?","¿Qué tomas especiales lleva? Lavadora, lavavajillas o termo; o ninguna.","Dime cuáles: lavadora, lavavajillas, termo, o ninguna.","¿De qué capítulo es?","¿Con medios manuales o mecánicos?","¿Con recuperación del material o sin recuperación?","¿Con carga manual, mecánica o sin carga?","¿Interior o exterior?","¿Es en paredes o en techo?","¿Qué tipo de apertura?","¿Cuántas hojas?","¿De qué intensidad?","¿Cuántas unidades?","Esta partida es por unidades, descarto las medidas sobrantes.","Solo necesito la cantidad, descarto el resto.","Descarto las medidas sobrantes.","Obra creada.","Cancelado. ¿Qué medimos?","Dime el trabajo a medir.","En pausa. Toca el micro cuando quieras seguir.","Medición libre. Dime el primer trabajo a medir.","¿En qué estancia estamos?","¿Qué estancia? Dime su nombre, por ejemplo: baño, dormitorio 2.","Primero dime a qué partida descuento el hueco.","Primero dime el trabajo a medir; luego te ayudo con la forma de la sala.","Elige qué archivos quieres y pulsa Compartir.","Elige qué archivos quieres recibir y pulsa Enviar.","Generando el Excel de mediciones.","Generando el BC3 de mediciones.","Generando el PDF de mediciones.","¿Algo más?","De acuerdo. ¿Pasamos a otra estancia o terminamos la medición?","Partida cerrada. Dime el siguiente trabajo.","Dime el perímetro de las paredes en metros, por ejemplo perímetro 14,20. También puedes darme cada pared una a una. Después te pido la altura.","Dime la altura, por ejemplo: 2,60.","Vale, sin altura de momento.","¿Igual que antes, o otra distinta?","Perfecto, misma partida.","Estas son las opciones. ¿Cuál?","Pongo la más habitual.","La IA no responde ahora mismo; sigo en modo básico.","Creo que es esta.","¿Es esa partida? Di sí o no.","No tengo otra parecida. Dímela con otras palabras, o di crear nueva.","¿Mismas medidas o nuevas?","Vale, cambio la partida.","¿Aplico las mismas superficies o medimos aparte?","Primero dime la partida a la que copio las medidas.","Primero dime la partida destino.","Vamos a crear la partida nueva.","No encuentro esa partida en la base de datos. Vamos a crearla.","¿Unidades, metros, metros cuadrados o metros cúbicos?","¿Se mide en paredes, en suelo o en techo?","¿Paredes, suelo o techo?","Dime la siguiente medida, un hueco a descontar, o di \"siguiente partida\".","¿Otra medida?","¿Son centímetros o metros?","Todavía no hay partidas medidas.","No he entendido el valor.","No existe esa línea.","No la borro.","Partida borrada. Puedes decir \"deshacer\".","El micrófono está bloqueado dentro de esta ventana. Abre la app desde su propia dirección (https) en Chrome o Safari. Mientras, puedes escribir.","El navegador ha denegado el micrófono. Actívalo en el candado de la barra de direcciones › Permisos › Micrófono, y vuelve a tocar el micro.","El dictado no está disponible en esta vista. Usa el teclado o abre la app en Chrome.","El reconocimiento de voz de este navegador necesita conexión a internet. Sin cobertura, usa el teclado.","No se detecta micrófono en este dispositivo.","No he sacado la forma: dibújala cerrada, de un trazo, volviendo al punto de inicio.","Aún no tienes obras. Vuelve al inicio y empieza una medición o una certificación.","Administrador: uso ilimitado y sin pagos.","Plan Pro: mediciones ilimitadas.","Plan gratuito: la primera medición es gratis; después, pago por medición o suscripción.","Mediciona instalada. Ábrela desde el icono de tu pantalla de inicio.","Abre esta web en Chrome (Android) o Safari (iPhone) para instalarla.","Última partida del presupuesto.","No tengo permiso para el micrófono. Actívalo en los ajustes del navegador.","En pausa.","Grabación terminada.","No reconozco el formato de este PDF. Entra en tu cuenta para que lo lea la IA, o usa el BC3 del presupuesto.","El PDF pesa más de 20 MB.","El presupuesto es muy largo: revisa que estén todos los capítulos al final.","No he encontrado partidas en el archivo.","No entiendo las medidas. Escribe 4 por 3 o las paredes con sus giros.","Sugerencia enviada. ¡Gracias!","Abriendo tu correo para enviar la sugerencia. ¡Gracias!","El NIF / CIF no es válido. Revísalo.","Si existe una cuenta con ese correo, te hemos enviado un enlace para crear una contraseña nueva.","El NIF / CIF no es válido. Revísalo (letra o dígito de control).","Escribe la dirección completa de la empresa.","Cuenta creada. ¡Bienvenido a Mediciona!","Hay cambios que aún no se han subido a la nube (sin conexión). Si cierras sesión ahora se perderán. ¿Cerrar igualmente?","Correo reenviado. Revisa también Spam y Promociones.","Escribe los dos precios, por ejemplo 0,10 y 0,40.","Todavía no hay conversación registrada en esta obra.","Vale, recupero la partida.","¿Borrar la grabación y su transcripción? Lo ya medido en la obra no se toca.","Activa la voz natural en Ajustes y entra con tu cuenta.","¿Borrar esta base de datos importada?","Hola, soy el asistente de Mediciona. Dime la partida y vamos midiendo.","¿Se nota que te pregunto?","Así sueno ahora.","Hola, así suena esta voz. ¿Seguimos midiendo?","Ya es la primera del capítulo.","Ya es la última del capítulo.","Ya es el primer capítulo.","Ya es el último capítulo.","No he encontrado partidas en ese archivo.","El archivo no es una copia válida.","Elige al menos un archivo.","Este dispositivo no deja compartir estos archivos: los he descargado.","Archivos descargados.","Para enviar los archivos a tu correo, entra en tu cuenta.","Suma y sigue ......","Suma anterior ......","Dentro de la app de Claude el micrófono no está disponible. Para medir por voz abre la app desde su propia dirección en Chrome (Android) o Safari (iPhone). Aquí puedes escribir."];</script>
 <script>/* ============================================================
  * APP — UI "Modo Obra", adaptadores (Storage / Voice / Billing),
  * gestión de obras y catálogos, exportación PDF.
@@ -8804,7 +9153,7 @@ window.MEDICIONA_CLOUD = { url: "https://jdkgowutdtlaitszckjo.supabase.co", anon
     const v = $('#view');
     const t = $('#title');
     if (S.view === 'obras') { t.innerHTML = '<span class="brandtitle">Mediciona</span><small>Mediciones de obra con IA</small>'; v.innerHTML = viewObras(); }
-    else if (S.view === 'obra') { t.innerHTML = esc(S.obra.titulo) + '<small>' + esc([S.obra.cliente, S.obra.ubicacion].filter(Boolean).join(' · ') || 'Obra') + '</small>'; v.innerHTML = viewObra(); }
+    else if (S.view === 'obra') { t.innerHTML = esc(S.obra.titulo) + '<small>' + esc([S.obra.cliente, S.obra.ubicacion].filter(Boolean).join(' · ') || 'Obra') + '</small>'; v.innerHTML = viewObra(); const cq = v.querySelector('.croquis'); if (cq) v.scrollTop = Math.max(0, cq.offsetTop - v.offsetTop - 6); }
     else if (S.view === 'trabajos') { t.innerHTML = 'Trabajos a realizar<small>' + esc(S.obra.titulo) + '</small>'; v.innerHTML = viewTrabajos(); }
     else if (S.view === 'resumen') { t.innerHTML = 'Resumen<small>' + esc(S.obra.titulo) + '</small>'; v.innerHTML = viewResumen(); }
     else if (S.view === 'catalogos') { t.innerHTML = 'Bases de datos BC3<small>Sin precios: código, unidad, resumen y texto</small>'; v.innerHTML = viewCatalogos(); }
@@ -8843,7 +9192,7 @@ window.MEDICIONA_CLOUD = { url: "https://jdkgowutdtlaitszckjo.supabase.co", anon
           '<td>' + E.fmtUds(l.uds) + '</td>' + cell('l') + cell('a') + cell('h') + '<td class="p">' + (l.hPend && l.h == null ? '<span class="pend">—</span>' : E.fmt(E.parcial(l))) + '</td>' +
           '<td><div class="rowbtns"><button data-a="editl" data-i="' + i + '" aria-label="Editar línea ' + (i + 1) + '">' + ICON.edit + '</button><button data-a="dell" data-i="' + i + '" aria-label="Borrar línea ' + (i + 1) + '">' + ICON.del + '</button></div></td></tr>';
       }).join('');
-      mon = (dialog.conversa && dialog.conversa.activo ? '<button class="btn small volverlista" data-a="volverlista">‹ Volver a ' + (S.volverA && S.volverA.view === 'resumen' ? 'el resumen' : 'la lista') + '</button>' : '') + '<section class="monitor"><div class="mon-head"><div class="left"><div class="code"><b>' + esc(p.codigo || '') + '</b> · ' + esc(p.ref) + ' · ' + esc(p.chapTitle) + '</div><button class="resumen linklike" data-a="pickp" aria-label="Cambiar partida">' + esc(p.r) + ' <span class="edit-hint">cambiar</span></button></div>' +
+      mon = (dialog.conversa && dialog.conversa.activo ? '<button class="btn small volverlista" data-a="volverlista">‹ Volver ' + (S.volverA && S.volverA.view === 'resumen' ? 'al resumen' : 'a la lista') + '</button>' : '') + '<section class="monitor"><div class="mon-head"><div class="left"><div class="code"><b>' + esc(p.codigo || '') + '</b> · ' + esc(p.ref) + ' · ' + esc(p.chapTitle) + '</div><button class="resumen linklike" data-a="pickp" aria-label="Cambiar partida">' + esc(p.r) + ' <span class="edit-hint">cambiar</span></button></div>' +
         '<div class="total"><div class="lbl">Total</div><span class="big num">' + E.fmt(E.totalOf(p)) + '</span><span class="u">' + unitL(p.u) + '</span></div></div>' +
         (p.lineas.length ? '<div class="tablewrap"><table class="lines"><thead><tr><th>#</th><th>Estancia / comentario</th><th>Uds</th><th>Largo</th><th>Ancho</th><th>Alto</th><th>Parcial</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
           : '<p class="empty">Sin líneas todavía. ' + esc(spec.ask) + '</p>') +
@@ -8866,10 +9215,54 @@ window.MEDICIONA_CLOUD = { url: "https://jdkgowutdtlaitszckjo.supabase.co", anon
     if (z.ambito === 'electricidad') { const x = z.e || {}; return ['luz ' + (x.luz ?? '–'), 'tomas ' + (x.tomas ?? '–'), x.c3 ? 'cocina/horno 25 A' : '', x.c4 && x.c4.length ? x.c4.join(', ') : '', x.norma ? 'según REBT' : ''].filter(Boolean).join(' · '); }
     return '';
   }
+  /** Croquis de la estancia en curso: se dibuja con el dedo, las paredes salen numeradas y se pueden pulsar; puertas y ventanas se marcan encima. */
+  function croquisHTML(o) {
+    const g = o.guia || {}, P = g.cPaso, zs = (o.toma && o.toma.zonas) || [], Q = window.Croquis;
+    const z = zs.find((x) => x.id === (g.cFoco || g.cZona));
+    if (!Q || !z || z.ambito !== 'interior') return '';
+    const paso = P && P.zid === z.id ? P.campo : '';
+    if (!z.croquis && paso !== 'planta') return '';
+    let h = '<section class="croquis card" data-z="' + z.id + '"><div class="cq-tit"><b>' + esc(z.nombre) + '</b>';
+    if (!z.croquis) {
+      h += '<span>Dibuja la forma con el dedo, de un trazo</span></div><canvas id="cqpad" class="cq-pad" aria-label="Zona para dibujar la forma de ' + esc(z.nombre) + '"></canvas>' +
+        '<div class="row cq-bot"><button class="btn" data-a="cqrect">Rectangular</button><button class="btn ghost" data-a="cqsig">Siguiente estancia</button></div>';
+      return h + '</section>';
+    }
+    const sig = paso === 'planta' ? (z.cqSel || dialog.conversa.paredSiguiente(z)) : 0;
+    const hs = (z.croquis.huecos || []).map((c) => Object.assign({}, c, (z.huecos || []).find((x) => x.cq === c.id) || {}));
+    const modo = S.cqModo || '';
+    h += '<span>' + (modo ? 'Pulsa en la pared donde va la ' + modo : 'Pulsa una pared para dictar su medida') + '</span></div>' +
+      '<div class="cq-dib' + (modo ? ' modo' : '') + '" id="cqdib">' + Q.svg(z.croquis, z.croquisL, sig, hs) + '</div>' +
+      '<div class="row cq-bot"><button class="btn' + (modo === 'puerta' ? ' primary' : '') + '" data-a="cqmodo" data-v="puerta" aria-pressed="' + (modo === 'puerta') + '">+ Puerta</button><button class="btn' + (modo === 'ventana' ? ' primary' : '') + '" data-a="cqmodo" data-v="ventana" aria-pressed="' + (modo === 'ventana') + '">+ Ventana</button>' +
+      '<button class="btn ghost" data-a="cqredo">Volver a dibujar</button><button class="btn ghost" data-a="cqsig">Siguiente estancia</button></div>';
+    return h + '</section>';
+  }
+  /** Trazo con el dedo sobre el lienzo del croquis */
+  (function croquisPad() {
+    let pts = null, cv = null, ctx = null;
+    const pos = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    document.addEventListener('pointerdown', (e) => {
+      if (!e.target || e.target.id !== 'cqpad') return;
+      cv = e.target; e.preventDefault();
+      cv.width = cv.clientWidth; cv.height = cv.clientHeight;
+      ctx = cv.getContext('2d'); ctx.lineWidth = 4; ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = getComputedStyle(cv).color || '#e07a2f';
+      try { cv.setPointerCapture(e.pointerId); } catch (x) { /* sin captura */ }
+      pts = [pos(e)]; ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+    });
+    document.addEventListener('pointermove', (e) => { if (!pts || e.target !== cv) return; const p = pos(e); pts.push(p); ctx.lineTo(p.x, p.y); ctx.stroke(); });
+    const fin = () => {
+      if (!pts) return; const tr = pts; pts = null;
+      const z = cv && cv.closest('.croquis') && cv.closest('.croquis').dataset.z;
+      const forma = window.Croquis && Croquis.enderezar(tr);
+      if (!forma) { if (ctx) ctx.clearRect(0, 0, cv.width, cv.height); return toast('No he sacado la forma: dibújala cerrada, de un trazo, volviendo al punto de inicio.'); }
+      VoiceAdapter.stopSpeaking(); dialog.conversa.ponerCroquis(z, forma);
+    };
+    document.addEventListener('pointerup', fin); document.addEventListener('pointercancel', fin);
+  })();
   function viewToma(o) {
     const zs = (o.toma && o.toma.zonas) || [];
     const AL = window.Guia ? Guia.AMBITO_LABEL : {};
-    let h = '<section class="monitor"><div class="mon-head"><div class="left"><div class="code">TOMA DE DATOS</div><div class="resumen">' + (zs.length ? 'Lo medido hasta ahora' : 'Medición guiada') + '</div></div></div>';
+    let h = croquisHTML(o) + '<section class="monitor"><div class="mon-head"><div class="left"><div class="code">TOMA DE DATOS</div><div class="resumen">' + (zs.length ? 'Lo medido hasta ahora' : 'Medición guiada') + '</div></div></div>';
     if (!zs.length) h += '<p class="empty">Responde a las preguntas del asistente. Primero tomamos las medidas y después eliges en la pantalla los trabajos que se van a hacer.</p>';
     const grupos = {};
     zs.forEach((z) => { (grupos[z.ambito] = grupos[z.ambito] || []).push(z); });
@@ -10334,11 +10727,27 @@ window.MEDICIONA_CLOUD = { url: "https://jdkgowutdtlaitszckjo.supabase.co", anon
     const chip = ev.target.closest('[data-chip]');
     if (chip && !S.session && !S.ended) { VoiceAdapter.unlock(); keepAwake(); S.session = true; renderMic(); }
     if (chip) { const c = S.chips[+chip.dataset.chip]; VoiceAdapter.stopSpeaking(); if (c) dialog.handle(c); return; }
+    const dib = ev.target.closest('#cqdib');
+    if (dib) {
+      const sv = dib.querySelector('svg'), zid = dib.closest('.croquis').dataset.z, z = (S.obra.toma.zonas || []).find((x) => x.id === zid);
+      if (!sv || !z || !z.croquis) return;
+      const pt = sv.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; const vb = pt.matrixTransform(sv.getScreenCTM().inverse());
+      const q = Croquis.desdeSVG(z.croquis, vb.x, vb.y), w = Croquis.paredEn(z.croquis, q);
+      if (!w || w.d * q.k > 40) return;
+      VoiceAdapter.stopSpeaking();
+      if (S.cqModo) { dialog.conversa.croquisHueco(zid, { pared: w.pared, t: w.t, tipo: S.cqModo }); S.cqModo = ''; const P = S.obra.guia && S.obra.guia.cPaso; if (P && P.campo === 'huecos') dialog.handle('ya estan'); else render(); }
+      else { if (!S.session) { VoiceAdapter.unlock(); keepAwake(); S.session = true; renderMic(); } dialog.conversa.elegirPared(zid, w.pared); }
+      return;
+    }
     const el = ev.target.closest('[data-a]');
     if (!el) return;
     const a = el.dataset.a;
     if (a === 'closesheet-bg') { if (ev.target === el) { if (CRec.rec) return toast('Estás grabando: pulsa «Terminar» antes de cerrar.'); if (S.view === 'cert' && S.cK) { certLeerFicha(S.cK); saveObra(); render(); } closeSheet(); } return; }
     switch (a) {
+      case 'cqrect': { const z = el.closest('.croquis').dataset.z; VoiceAdapter.stopSpeaking(); dialog.conversa.ponerCroquis(z, Croquis.rectangulo()); break; }
+      case 'cqredo': { const z = (S.obra.toma.zonas || []).find((x) => x.id === el.closest('.croquis').dataset.z); if (z) { S.cqModo = ''; dialog.conversa.quitarCroquis(z.id); } break; }
+      case 'cqsig': VoiceAdapter.stopSpeaking(); S.cqModo = ''; dialog.handle('siguiente estancia'); break;
+      case 'cqmodo': S.cqModo = S.cqModo === el.dataset.v ? '' : el.dataset.v; render(); break;
       case 'closesheet': closeSheet(); break;
       case 'install': closeSheet(); doInstall(); break;
       case 'iosclose': { const g = $('.ios-guide'); if (g) g.remove(); try { localStorage.setItem('iosGuideSeen', '1'); } catch (e) {} break; }
