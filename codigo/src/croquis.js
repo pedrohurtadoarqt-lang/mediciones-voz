@@ -152,7 +152,7 @@
       const act = siguiente === i + 1, dicho = largos && largos[i] > 0;
       h += '<line x1="' + a.x.toFixed(1) + '" y1="' + a.y.toFixed(1) + '" x2="' + b.x.toFixed(1) + '" y2="' + b.y.toFixed(1) + '" class="cq-pared' + (act ? ' act' : dicho ? ' ok' : '') + '"/>';
       const txt = dicho ? (i + 1) + ': ' + String(Math.round(largos[i] * 100) / 100).replace('.', ',') : 'P' + (i + 1);
-      etq.push({ x: mx - ox * 16, y: my - oy * 14, ox: -ox, oy: -oy, w: txt.length * 7.5 + 4, txt, act });
+      etq.push({ x: mx - ox * 16, y: my - oy * 14, ox: -ox, oy: -oy, w: txt.length * 7.5 + 4, txt, act, n: i + 1 });
     });
     // Sin etiquetas montadas (paredes cortas, como las de un pilar): se apartan hacia fuera o a lo largo
     for (let it = 0; it < 12; it++) {
@@ -162,7 +162,7 @@
       }));
       if (!mov) break;
     }
-    etq.forEach((e) => { const x = Math.max(e.w / 2 + 2, Math.min(W - e.w / 2 - 2, e.x)), y = Math.max(12, Math.min(H - 4, e.y + 4)); h += '<text x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" class="cq-n' + (e.act ? ' act' : '') + '" text-anchor="middle">' + e.txt + '</text>'; });
+    etq.forEach((e) => { const x = Math.max(e.w / 2 + 2, Math.min(W - e.w / 2 - 2, e.x)), y = Math.max(12, Math.min(H - 4, e.y + 4)); h += '<g class="cq-et" data-pared="' + e.n + '"><rect x="' + (x - e.w / 2 - 4).toFixed(1) + '" y="' + (y - 16).toFixed(1) + '" width="' + (e.w + 8).toFixed(1) + '" height="22" rx="6" class="cq-et-bg"/><text x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" class="cq-n' + (e.act ? ' act' : '') + '" text-anchor="middle">' + e.txt + '</text></g>'; });
     // Puertas y ventanas: hueco sobre la pared y, con medidas, tres cotas (esquina · hueco · resto)
     (huecos || []).forEach((hu) => {
       const i = hu.pared - 1; if (i < 0 || i >= v.length) return;
@@ -172,7 +172,8 @@
       else { const c = hu.t != null ? hu.t : 0.5; t0 = Math.max(0, c - 0.08); t1 = Math.min(1, c + 0.08); }
       const q = (t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
       const p0 = q(t0), p1 = q(t1);
-      h += '<line x1="' + p0.x.toFixed(1) + '" y1="' + p0.y.toFixed(1) + '" x2="' + p1.x.toFixed(1) + '" y2="' + p1.y.toFixed(1) + '" class="cq-hueco ' + (hu.tipo === 'ventana' ? 'ven' : 'pue') + '"/>';
+      const ln = (cls) => '<line x1="' + p0.x.toFixed(1) + '" y1="' + p0.y.toFixed(1) + '" x2="' + p1.x.toFixed(1) + '" y2="' + p1.y.toFixed(1) + '" class="' + cls + '"/>';
+      h += '<g data-hueco="' + (hu.id || '') + '">' + ln('cq-hueco-toque') + ln('cq-hueco ' + (hu.tipo === 'ventana' ? 'ven' : 'pue') + (hu.an && hu.al ? '' : ' falta')) + '</g>';
       const pa = forma.paredes[i], ox = pa.dir === 'V' ? (v[i].x < cx ? 1 : -1) : 0, oy = pa.dir === 'H' ? (v[i].y < cy ? 1 : -1) : 0; // cotas hacia dentro
       const cota = (ta, tb, txt) => { const m1 = q((ta + tb) / 2); h += '<text x="' + (m1.x + ox * 14).toFixed(1) + '" y="' + (m1.y + oy * 12 + 3).toFixed(1) + '" class="cq-cota" text-anchor="middle">' + txt + '</text>'; };
       const f = (x) => String(Math.round(x * 100) / 100).replace('.', ',');

@@ -672,7 +672,7 @@
     const sig = paso === 'planta' ? (z.cqSel || dialog.conversa.paredSiguiente(z)) : 0;
     const hs = (z.croquis.huecos || []).map((c) => Object.assign({}, c, (z.huecos || []).find((x) => x.cq === c.id) || {}));
     const modo = S.cqModo || '';
-    h += '<span>' + (modo ? 'Pulsa en la pared donde va la ' + modo : 'Pulsa una pared para dictar su medida') + '</span></div>' +
+    h += '<span>' + (modo ? 'Pulsa en la pared donde va la ' + modo : 'Pulsa un número para dictar esa pared; pulsa una puerta o ventana para sus medidas') + '</span></div>' +
       '<div class="cq-dib' + (modo ? ' modo' : '') + '" id="cqdib">' + Q.svg(z.croquis, z.croquisL, sig, hs) + '</div>' +
       '<div class="row cq-bot"><button class="btn' + (modo === 'puerta' ? ' primary' : '') + '" data-a="cqmodo" data-v="puerta" aria-pressed="' + (modo === 'puerta') + '">+ Puerta</button><button class="btn' + (modo === 'ventana' ? ' primary' : '') + '" data-a="cqmodo" data-v="ventana" aria-pressed="' + (modo === 'ventana') + '">+ Ventana</button>' +
       '<button class="btn ghost" data-a="cqredo">Volver a dibujar</button><button class="btn ghost" data-a="cqsig">Siguiente estancia</button></div>';
@@ -2172,12 +2172,18 @@
     if (dib) {
       const sv = dib.querySelector('svg'), zid = dib.closest('.croquis').dataset.z, z = (S.obra.toma.zonas || []).find((x) => x.id === zid);
       if (!sv || !z || !z.croquis) return;
+      const activa = () => { VoiceAdapter.stopSpeaking(); if (!S.session) { VoiceAdapter.unlock(); keepAwake(); S.session = true; renderMic(); } };
+      // Pulsar un número de pared o una puerta/ventana ya marcada
+      const et = ev.target.closest('[data-pared]'), hu = ev.target.closest('[data-hueco]');
+      if (hu && hu.dataset.hueco && !S.cqModo) { activa(); dialog.conversa.elegirHueco(zid, hu.dataset.hueco); return; }
+      if (et && !S.cqModo) { activa(); dialog.conversa.elegirPared(zid, +et.dataset.pared); return; }
       const pt = sv.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; const vb = pt.matrixTransform(sv.getScreenCTM().inverse());
       const q = Croquis.desdeSVG(z.croquis, vb.x, vb.y), w = Croquis.paredEn(z.croquis, q);
       if (!w || w.d * q.k > 40) return;
       VoiceAdapter.stopSpeaking();
-      if (S.cqModo) { dialog.conversa.croquisHueco(zid, { pared: w.pared, t: w.t, tipo: S.cqModo }); S.cqModo = ''; const P = S.obra.guia && S.obra.guia.cPaso; if (P && P.campo === 'huecos') dialog.handle('ya estan'); else render(); }
-      else { if (!S.session) { VoiceAdapter.unlock(); keepAwake(); S.session = true; renderMic(); } dialog.conversa.elegirPared(zid, w.pared); }
+      activa();
+      if (S.cqModo) { const t = S.cqModo; S.cqModo = ''; dialog.conversa.croquisHueco(zid, { pared: w.pared, t: w.t, tipo: t }); }
+      else dialog.conversa.elegirPared(zid, w.pared);
       return;
     }
     const el = ev.target.closest('[data-a]');

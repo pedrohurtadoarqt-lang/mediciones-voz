@@ -29,7 +29,7 @@ const { chromium } = require('playwright');
   const izq = await pg.$$eval('.croquis-svg .cq-pared', (ls) => ls.map((l) => { const b = l.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }));
   await pg.mouse.click(izq[5][0], izq[5][1]); await pg.waitForTimeout(300);
   console.log('Pared resaltada tras pulsar:', await pg.$$eval('.croquis-svg .cq-n.act', (x) => x.map((t) => t.textContent).join()));
-  await say('4');
+  await say('4'); console.log('App:', await ultima()); await say('vale');
   console.log('Tras pulsar y dictar:', await pg.$$eval('.croquis-svg .cq-n', (x) => x.map((t) => t.textContent).join(' | ')));
   console.log('App:', await ultima());
   await say('2,60'); await say('pintar las paredes');
@@ -42,6 +42,13 @@ const { chromium } = require('playwright');
   await say('1,20'); console.log('App:', await ultima());
   console.log('Cotas:', await pg.$$eval('.croquis-svg .cq-cota', (x) => x.map((t) => t.textContent).join(' | ')));
   await pg.screenshot({ path: (process.argv[2] || 'test') + '/croquis.png' });
+  // pulsar la puerta ya marcada → vuelve a pedir sus medidas
+  const pu = await pg.$eval('[data-hueco] .cq-hueco', (l) => { const b = l.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; });
+  await pg.mouse.click(pu[0], pu[1]); await pg.waitForTimeout(300); console.log('Pulsar la puerta:', await ultima());
+  await say('ochenta y cinco'); await say('uno'); console.log('Cotas tras cambiarla:', await pg.$$eval('.croquis-svg .cq-cota', (x) => x.map((t) => t.textContent).join(' | ')));
+  // pulsar el número de la pared 2 y corregirla
+  await pg.click('[data-pared="2"]'); await pg.waitForTimeout(300); console.log('Pulsar «2»:', await ultima());
+  await say('2,10'); console.log('App:', await ultima());
   await say('siguiente estancia'); console.log('App:', await ultima()); await say('baño'); console.log('Lienzo nuevo para el baño:', !!(await pg.$('#cqpad')));
   console.log('Llamadas a la IA:', await pg.evaluate(() => window.__ia || 0)); console.log('ERRORES', errs); await b.close();
 })();

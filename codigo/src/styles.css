@@ -460,3 +460,8 @@ ol.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column;
 .cq-bot { flex-wrap: wrap; gap: 6px; }
 .croquis-svg { max-height: 30vh; }
 .cq-pad { height: min(260px, 32vh); }
+.croquis-svg .cq-et { cursor: pointer; }
+.croquis-svg .cq-et-bg { fill: transparent; }
+.croquis-svg .cq-et:hover .cq-et-bg, .croquis-svg .cq-et:active .cq-et-bg { fill: color-mix(in srgb, var(--accent) 18%, transparent); }
+.croquis-svg .cq-hueco-toque { stroke: transparent; stroke-width: 26; cursor: pointer; }
+.croquis-svg .cq-hueco.falta { stroke-dasharray: 4 3; }

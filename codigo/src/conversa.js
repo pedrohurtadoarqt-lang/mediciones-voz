@@ -22,6 +22,9 @@
   const SN = (v) => (v === 'si' ? true : v === 'no' ? false : undefined);
   /** «2 puertas de 0,80 por 2,00 y 1 ventana de 1,30 por 1,10»: siempre con medidas, para detectar al momento un número mal oído. */
   const huecosTexto = (hs) => { const l = (hs || []).map((x) => { const u = x.uds || 1, t = x.bal ? 'balconera' : x.tipo; return u + ' ' + plural(u, t) + (x.an && x.al ? ' de ' + fmt(x.an) + ' por ' + fmt(x.al) : x.an ? ' de ' + fmt(x.an) + ' de ancho' : ' (sin medidas)'); }); return l.length > 1 ? l.slice(0, -1).join('; ') + ' y ' + l[l.length - 1] : l.join(''); };
+  /** Números dichos con palabras («ochenta», «cuatro veinte», «dos y medio», «cero treinta»): se quitan para ver si queda algo que no sea una medida. */
+  const NUM_PAL = /\b(cero|uno|una|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieci\w+|veinte|veinti\w+|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien|ciento|doscientos|trescientos|cuatrocientos|quinientos|seiscientos|coma|con|y|medio|metros?|m|cm|centimetros?)\b/g;
+  const restoNoNumerico = (t, extra) => (extra ? t.replace(extra, ' ') : t).replace(NUM_PAL, ' ').replace(/[\d.,\s-]/g, '');
   const AMB_TXT = { interior: 'estancia', fachada: 'fachada', cubierta: 'cubierta', piscina: 'piscina', fontaneria: 'fontanería', electricidad: 'electricidad' };
 
   class Conversa {
@@ -124,12 +127,14 @@
         const p = (campo) => ({ campo, z });
         if (a === 'interior') {
           // Guiada rápida: estancia → forma y paredes → altura → trabajos; huecos solo si hay que descontarlos
-          if (z.area == null && !sk(z, 'planta')) return p('planta');
+          // Puerta o ventana recién marcada en el croquis: sus medidas se preguntan al momento
+          if (z.croquis) { const hq = this.huecoCq(z); if (hq) return p(!hq.an || !hq.al ? 'huecosMed' : 'huecoPos'); }
+          // Con croquis, la planta sigue abierta hasta tener todas las paredes (dichas o calculadas y aceptadas)
+          if ((z.area == null || (z.croquis && this.paredSiguiente(z) <= z.croquis.paredes.length)) && !sk(z, 'planta')) return p('planta');
           if (!z.altura && !sk(z, 'altura')) return p('altura');
           if (!z.trabajosOk && !sk(z, 'trabajos')) return p('trabajos');
           if (!z.huecosOk && !sk(z, 'huecos') && this.necesitaHuecos(z)) return p('huecos');
-          if ((z.huecos || []).some((h) => (!h.an || !h.al) && (h.cq || this.necesitaHuecos(z))) && !sk(z, 'huecosMed')) return p('huecosMed');
-          if ((z.huecos || []).some((h) => h.cq && h.an && h.dist == null) && !sk(z, 'huecoPos')) return p('huecoPos');
+          if ((z.huecos || []).some((h) => !h.cq && (!h.an || !h.al)) && this.necesitaHuecos(z) && !sk(z, 'huecosMed')) return p('huecosMed');
         } else if (a === 'fachada') {
           if ((!z.ancho || !z.alto) && !sk(z, 'fachada')) return p('fachada');
           if (!z.huecosOk && !sk(z, 'ventanas')) return p('ventanas');
@@ -159,12 +164,17 @@
       const de = z ? (A.startsWith('el ') ? 'del ' + A.slice(3) : 'de ' + A) : '';
       switch (a.campo) {
         case 'inicio': return '¿En qué estancia estás?';
-        case 'planta': if (z.ambito === 'interior') { const k = this.paredSiguiente(z); return z.croquis ? (k === 1 ? 'Dime las paredes en orden: pared 1…' : 'Pared ' + k + '.') : 'Dibuja la forma con el dedo, o dime «4 por 3».'; }
+        case 'planta': if (z.ambito === 'interior') {
+          if (!z.croquis) return 'Dibuja la forma con el dedo, o dime «4 por 3».';
+          const k = z.cqSel || this.paredSiguiente(z), pr = this.propuesta(z);
+          if (pr && pr.calculadas.includes(k)) return 'Pared ' + k + ': me sale ' + fmt(pr.largos[k - 1]) + '. Dímela o di «vale».';
+          return k === 1 ? 'Dime las paredes en orden: pared 1…' : 'Pared ' + k + '.';
+        }
           return z.ambito === 'piscina' ? '¿Qué medidas interiores tiene ' + A + '? Largo por ancho.' : breve ? '¿Medidas ' + de + '?' : '¿Qué medidas tiene ' + A + '? Largo por ancho, o pared a pared con los giros.';
         case 'altura': return '¿Altura?';
         case 'huecos': return z.croquis ? '¿Puertas y ventanas? Márcalas en el croquis, dímelas con medidas, o «ninguna».' : '¿Puertas y ventanas para descontar? Con medidas, o «ninguna».';
-        case 'huecoPos': { const h = z.huecos.find((x) => x.cq && x.an && x.dist == null), np = z.croquis ? z.croquis.paredes.length : 4; return '¿A qué distancia está la ' + h.tipo + ' de la esquina con la pared ' + (h.pared === 1 ? np : h.pared - 1) + '?'; }
-        case 'huecosMed': { const h = (z.huecos || []).find((x) => (!x.an || !x.al) && (x.cq || this.necesitaHuecos(z))) || (z.huecos || []).find((x) => !x.an || !x.al); if (h.cq) return '¿Medidas de la ' + h.tipo + ' de la pared ' + h.pared + '?' + (h.tipo === 'puerta' ? ' El ancho basta.' : ' Ancho por alto.'); return '¿Qué medidas tiene la ' + (h.bal ? 'balconera' : h.tipo) + ' ' + de + '?'; }
+        case 'huecoPos': { const h = this.huecoCq(z), np = z.croquis ? z.croquis.paredes.length : 4; return '¿A qué distancia está la ' + h.tipo + ' de la esquina con la pared ' + (h.pared === 1 ? np : h.pared - 1) + '?'; }
+        case 'huecosMed': { const h = (z.croquis && this.huecoCq(z)) || (z.huecos || []).find((x) => !x.an || !x.al); if (h.cq) return '¿Medidas de la ' + h.tipo + ' de la pared ' + h.pared + '? ' + (h.tipo === 'puerta' ? 'Ancho, y alto si no es la normal.' : 'Ancho por alto.'); return '¿Qué medidas tiene la ' + (h.bal ? 'balconera' : h.tipo) + ' ' + de + '?'; }
         case 'trabajos': return '¿Qué trabajos hay que hacer?';
         case 'fachada': return '¿Qué ancho y qué alto tiene ' + A + '?';
         case 'ventanas': return '¿Qué ventanas tiene ' + A + '? Dime cuántas de cada tipo y sus medidas, o «ninguna».';
@@ -182,7 +192,7 @@
       const C = (xs) => xs.map((x) => (typeof x === 'string' ? { label: x, value: x } : x));
       switch (a.campo) {
         case 'inicio': case 'nueva': return C(['Salón', 'Cocina', 'Baño', 'Dormitorio', 'Pasillo', 'Terraza', 'Fachada', 'Cubierta']);
-        case 'planta': return a.z && a.z.ambito === 'interior' && !a.z.croquis ? C([{ label: 'Rectangular', value: 'rectangular' }]) : [];
+        case 'planta': { const z = a.z; if (!z || z.ambito !== 'interior') return []; if (!z.croquis) return C([{ label: 'Rectangular', value: 'rectangular' }]); const pr = this.propuesta(z), k = z.cqSel || this.paredSiguiente(z); return pr && pr.calculadas.includes(k) ? C([{ label: 'Vale, ' + fmt(pr.largos[k - 1]), value: 'vale' }]) : []; }
         case 'huecos': return a.z && a.z.croquis && (a.z.croquis.huecos || []).length ? C([{ label: 'Ya están marcadas', value: 'ya estan' }]) : C(['Ninguna']);
         case 'huecoPos': return C([{ label: 'Centrada', value: 'centrada' }, { label: 'No sé', value: 'no se' }]);
         case 'ventanas': return C([{ label: 'Ninguna', value: 'ninguna' }]);
@@ -295,6 +305,19 @@
       for (let i = 0; i < n; i++) if (!(L[i] > 0)) return i + 1;
       return n + 1;
     }
+    /** Puerta o ventana del croquis que falta por medir (la recién marcada o pulsada, primero). */
+    huecoCq(z) {
+      const hs = (z.huecos || []).filter((h) => h.cq && !h.omitir), falta = (h) => !h.an || !h.al || h.dist == null;
+      return hs.find((h) => h.cq === z.cqHueco && falta(h)) || hs.find((h) => !h.an || !h.al) || hs.find((h) => h.an && h.dist == null) || null;
+    }
+    /** Paredes que se pueden calcular por cierre con las dichas: { largos, calculadas, descuadre } o null. */
+    propuesta(z) {
+      if (!z.croquis || !Q) return null;
+      const L = z.croquisL || [], n = z.croquis.paredes.length;
+      if (L.filter((x) => x > 0).length < n - 2) return null;
+      const c = Q.completar(z.croquis, L);
+      return c && c.calculadas.length ? c : null;
+    }
     /** Forma dibujada (o plantilla): se guarda y se piden las paredes. */
     ponerCroquis(zid, forma) {
       const z = this.toma.zonas.find((x) => x.id === zid); if (!z || !forma) return false;
@@ -327,10 +350,19 @@
       else {
         const id = 'h' + Date.now().toString(36) + hs.length;
         hs.push({ id, pared: h.pared, t: Math.round(h.t * 100) / 100, tipo: h.tipo });
-        (z.huecos = z.huecos || []).push({ tipo: h.tipo, uds: 1, an: null, al: h.tipo === 'puerta' ? 2.03 : null, cq: id, pared: h.pared });
-        z.huecosOk = true;
+        (z.huecos = z.huecos || []).push({ tipo: h.tipo, uds: 1, an: null, al: null, cq: id, pared: h.pared });
+        z.huecosOk = true; z.cqHueco = id;
       }
-      this.save();
+      this.g.cFoco = z.id; this.g.cPaso = null; this.save();
+      return this.siguiente(ya >= 0 ? 'Quitada.' : '');
+    }
+    /** Pulsar una puerta o ventana ya marcada: se vuelven a pedir sus medidas. */
+    elegirHueco(zid, id) {
+      const z = this.toma.zonas.find((x) => x.id === zid); if (!z) return;
+      const h = (z.huecos || []).find((x) => x.cq === id); if (!h) return;
+      this.snapshot(); h.an = null; h.al = null; delete h.dist; delete h.omitir; z.cqHueco = id;
+      this.g.cFoco = z.id; this.g.cPaso = null; this.save();
+      return this.siguiente('');
     }
     /** «Cocina», «estoy en el baño», «dormitorio 2», «la fachada»: crea la estancia y pregunta su forma. */
     estanciaDicha(n) {
@@ -370,28 +402,37 @@
       pares.forEach(([i, v]) => { if (i >= 0 && i < n && v >= 0.2 && v <= 60) { L[i] = v; dichas.push(i + 1); } });
       delete z.cqSel;
       if (!dichas.length) return null;
-      // si se corrige una pared ya calculada, se recalculan las demás calculadas
+      // si se corrige una pared, las que se aceptaron calculadas se vuelven a calcular
       (z.cqCalc || []).forEach((k) => { if (!dichas.includes(k)) L[k - 1] = null; });
       z.cqCalc = [];
-      const comp = Q.completar(z.croquis, L);
-      const eco = dichas.map((k) => 'pared ' + k + ', ' + fmt(L[k - 1])).join('; ');
-      if (!comp || L.filter((x) => x > 0).length < n - 2) { this.save(); this.io.croquis && this.io.croquis(z); return this.siguiente(cap(eco) + '.', { avanza: true }); }
-      z.croquisL = comp.largos; z.cqCalc = comp.calculadas;
+      const eco = cap(dichas.map((k) => 'pared ' + k + ', ' + fmt(L[k - 1])).join('; ')) + '.';
+      if (L.filter((x) => x > 0).length === n && dichas.length) return this.cerrarPlanta(z, eco);
+      // Rectángulo: con dos paredes ya está (las opuestas son iguales); con más paredes se pregunta, por si hay pilares
+      if (n === 4 && this.propuesta(z)) { const pr = this.propuesta(z); z.croquisL = pr.largos; z.cqCalc = pr.calculadas; return this.cerrarPlanta(z, eco); }
+      this.save(); return this.siguiente(eco, { avanza: true });
+    }
+    /** Todas las paredes (dichas o calculadas aceptadas): se calcula la planta. */
+    cerrarPlanta(z, eco) {
+      const L = z.croquisL, comp = Q.completar(z.croquis, L) || { largos: L, calculadas: [], descuadre: 0 };
       const c = [], to = this.textoOrig; this.textoOrig = '';
-      this.planta(z, { tramos: Q.tramos(z.croquis, comp.largos) }, c);
+      this.planta(z, { tramos: Q.tramos(z.croquis, L) }, c);
       this.textoOrig = to;
-      this.regenerar(); this.io.croquis && this.io.croquis(z);
-      let msg = cap(eco) + '. ' + (comp.calculadas.length ? 'Calculo ' + comp.calculadas.map((k) => 'la ' + k + ', ' + fmt(comp.largos[k - 1])).join(' y ') + '. ' : '') + fmt(z.area) + ' metros cuadrados.';
-      if (comp.descuadre > 0.05) msg += ' Ojo: no cierra por ' + fmt(comp.descuadre) + ' metros; revisa alguna pared.';
+      this.regenerar();
+      let msg = (eco ? eco + ' ' : '') + fmt(z.area) + ' metros cuadrados.';
+      if (comp.descuadre > 0.05) msg += ' Ojo: las paredes no cierran por ' + fmt(comp.descuadre) + ' metros; revisa alguna.';
       return this.siguiente(msg, { avanza: true });
+    }
+    /** «Vale» a las paredes calculadas. */
+    aceptarPropuesta(z) {
+      const pr = this.propuesta(z); if (!pr) return null;
+      this.snapshot(); z.croquisL = pr.largos; z.cqCalc = pr.calculadas; delete z.cqSel;
+      return this.cerrarPlanta(z, 'Vale: ' + pr.calculadas.map((k) => 'pared ' + k + ', ' + fmt(pr.largos[k - 1])).join('; ') + '.');
     }
     /** «pared 1 cuatro veinte, pared 2 tres», o solo los números en orden. Devuelve [[índice, metros]…] o null. */
     paredesDichas(text, z) {
       const t = norm(text).replace(/\bparedes\b/g, 'pared');
       const nv = (x) => (x >= 20 ? round2(x / 100) : x);
-      const resto = t.replace(/\b(pared|la|el|y|de|mide|son|es|metros?|m|con|luego|despues|otra|numero)\b/g, '').replace(/[\d.,\s]/g, '');
-      const W = /\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|quince|dieci\w*|veinti\w*)\b/g;
-      if (resto.replace(W, '').trim().length > 2) return null;
+      if (restoNoNumerico(t, /\b(pared|la|el|de|mide|son|es|luego|despues|otra|numero|la siguiente|siguiente)\b/g).length > 2) return null;
       const out = [], trozos = t.split(/\bpared\b/);
       let k = (z.cqSel > 0 ? z.cqSel : this.paredSiguiente(z)) - 1;
       trozos.forEach((tr, i) => {
@@ -419,6 +460,10 @@
         g.cFin = false; g.cPaso = { k: 'nueva', campo: 'nueva', texto: '¿En qué estancia estás?' }; this.save();
         return this.ask('¿En qué estancia estás?', this.chipsPaso({ campo: 'inicio' }));
       }
+      // «Pared 5, dos diez» vale en cualquier momento mientras hay croquis (corregir o completar las caras de un pilar)
+      const zq = z || this.toma.zonas.find((x) => x.id === (g.cFoco || g.cZona));
+      if (zq && zq.croquis && /^(y |la |en la )?pared(es)? (\d|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)/.test(n)) { const pr = this.paredesDichas(text, zq); if (pr) { const r = this.medirParedes(zq, pr); if (r !== null) return true; } }
+      if (z && P.campo === 'planta' && z.croquis && /^(vale|si|ok|correcto|bien|esa|eso|perfecto|de acuerdo|calculala|calculalas|calcula)( es)?$/.test(n) && this.propuesta(z)) { this.aceptarPropuesta(z); return true; }
       // Nombre de estancia como respuesta a «¿En qué estancia estás?»: se crea al momento, sin IA
       if (P && /^(inicio|nueva|mas)$/.test(P.campo) && this.estanciaDicha(n)) return true;
       if (z && P.campo === 'planta' && z.ambito === 'interior') {
@@ -427,20 +472,22 @@
       }
       if (z && P.campo === 'huecos' && z.croquis && (z.croquis.huecos || []).length && /^(ya esta|ya estan|ya|listo|hecho|vale|ok|esas|esos|eso es todo|ya las he marcado|ya los he marcado|marcadas|siguiente)$/.test(n)) { z.huecosOk = true; this.save(); this.siguiente(''); return true; }
       if (z && P.campo === 'huecoPos') {
-        const h = (z.huecos || []).find((x) => x.cq && x.an && x.dist == null), v = medidasDichas(text);
-        if (h && (NEG.test(n) || /^(no se|en medio|centrad[ao])$/.test(n))) { h.dist = /medio|centrad/.test(n) ? -1 : -2; this.save(); return this.siguiente(''); }
-        if (h && v && v.length === 1) { this.snapshot(); h.dist = v[0]; this.save(); this.io.croquis && this.io.croquis(z); return this.siguiente('A ' + fmt(v[0]) + ' de la esquina.', { avanza: true }); }
+        const h = this.huecoCq(z), v = medidasDichas(text);
+        if (h && (NEG.test(n) || /^(no se|en medio|centrad[ao]|saltar|luego)$/.test(n))) { h.dist = /medio|centrad/.test(n) ? -1 : -2; delete z.cqHueco; this.save(); this.siguiente(''); return true; }
+        if (h && v && v.length === 1) { this.snapshot(); h.dist = v[0]; delete z.cqHueco; this.save(); this.siguiente('A ' + fmt(v[0]) + ' de la esquina.', { avanza: true }); return true; }
       }
       if (z && P.campo === 'huecosMed') {
-        const v = medidasDichas(text.replace(/(\d{1,2})-(\d{2})\b/g, '$1,$2').replace(/\b(la|el|las|los|ventanas?|puertas?|balconeras?|del? (salon|cocina|bano|dormitorio)\w*)\b/gi, ' ')), h = (z.huecos || []).find((x) => (!x.an || !x.al) && (x.cq || this.necesitaHuecos(z))) || (z.huecos || []).find((x) => !x.an || !x.al);
+        const v = medidasDichas(text.replace(/(\d{1,2})-(\d{2})\b/g, '$1,$2').replace(/\b(la|el|las|los|ventanas?|puertas?|balconeras?|del? (salon|cocina|bano|dormitorio)\w*)\b/gi, ' ')), h = (z.croquis && this.huecoCq(z)) || (z.huecos || []).find((x) => !x.an || !x.al);
         if (h && v) {
           this.snapshot();
           if (v.length >= 2) { if (h.tipo === 'puerta') { h.an = Math.min(v[0], v[1]); h.al = Math.max(v[0], v[1]); } else { h.an = v[0]; h.al = v[1]; } } else if (h.tipo === 'puerta') h.an = v[0]; else return this.ask('Dime ancho por alto, por ejemplo «1,20 por 1,10».', [{ label: 'Saltar', value: 'saltar' }]);
           if (!h.al && h.tipo === 'puerta') h.al = 2.03;
-          this.regenerar(); return this.siguiente(cap(h.tipo) + ' de ' + fmt(h.an) + ' por ' + fmt(h.al) + '.', { avanza: true });
+          this.regenerar(); this.siguiente(cap(h.tipo) + ' de ' + fmt(h.an) + ' por ' + fmt(h.al) + '.', { avanza: true }); return true;
         }
       }
       if (/^(saltar|salta|siguiente|pasa|no lo se|no se|luego te lo digo|despues|siguiente (partida|pregunta|paso)|pasa a la siguiente|vamos a la siguiente|otra pregunta)$/.test(n) && P) {
+        const hq = z && z.croquis && /^(huecosMed|huecoPos)$/.test(P.campo) ? this.huecoCq(z) : null;
+        if (hq) { hq.omitir = true; delete z.cqHueco; g.cPaso = null; this.save(); return this.siguiente('Vale, lo dejo pendiente.'); }
         if (z) z.skip = Object.assign({}, z.skip, { [P.campo === 'med' ? 'med:' + P.preg : P.campo]: true });
         else if (P.preg) g.skipMed = Object.assign({}, g.skipMed, { [P.preg]: true });
         g.cPaso = null; this.save(); return this.siguiente('Vale, lo dejo pendiente.');
@@ -1419,10 +1466,9 @@
     let t = norm(text).replace(/\b(\d+) (\d+)(?=\b)/g, (m, a, b) => (b.length === 2 && +a < 20 ? a + ',' + b : m));
     t = t.replace(/\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)(?:\s*,)?\s+(\d{2})\b/g, (m, a, b) => W[a] + ',' + b); // «dos 33», «cuatro, 95»
     t = t.replace(/\b(\d{1,2})\s*,\s+(\d{2})\b/g, '$1,$2'); // «4, 95»
-    t = t.replace(/\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\b/g, (w) => String(W[w]));
+    t = t.replace(/(?<!\b(?:treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa) y )\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\b/g, (w) => String(W[w])); // «ochenta y cinco» se queda en palabras (85)
     t = t.replace(/\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d+)\s+y\s+medio\b/g, (m, a) => (W[a] || a) + ',5'); // «dos y medio» → 2,5
-    const resto = t.replace(/\b(por|x|de|ancho|alto|altura|largo|metros?|m|cm|centimetros|y|el|la|mide|son|es|tiene|hay|unos|unas|aproximadamente|mas o menos|espesor|grueso|uds?|unidades?)\b/g, '').replace(/[\d.,\s]/g, '').replace(new RegExp('\\b(' + Object.keys(W).join('|') + ')\\b', 'g'), '');
-    if (resto.trim().length > 2) return null;
+    if (restoNoNumerico(t, /\b(por|x|de|ancho|alto|altura|largo|el|la|mide|son|es|tiene|hay|unos|unas|aproximadamente|mas o menos|espesor|grueso|uds?|unidades?|a|desde|la esquina)\b/g).length > 2) return null;
     const ns = (G.numeros ? G.numeros(t) : []).filter((x) => x > 0);
     if (!ns.length || ns.length > 3) return null;
     return ns.map((x) => (x >= 20 ? round2(x / 100) : x)); // 335 → 3,35 · 95 → 0,95
