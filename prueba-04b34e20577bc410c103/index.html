@@ -6075,6 +6075,8 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   // Medidas fuera de rango: probablemente centímetros o un error de dictado
   const metros = (v, max) => { if (!ok(v)) return null; if (v > (max || 60) && v < 10000) v = v / 100; return v > 0 && v <= (max || 60) ? round2(v) : null; };
   const SN = (v) => (v === 'si' ? true : v === 'no' ? false : undefined);
+  /** «2 puertas de 0,80 por 2,00 y 1 ventana de 1,30 por 1,10»: siempre con medidas, para detectar al momento un número mal oído. */
+  const huecosTexto = (hs) => { const l = (hs || []).map((x) => { const u = x.uds || 1, t = x.bal ? 'balconera' : x.tipo; return u + ' ' + plural(u, t) + (x.an && x.al ? ' de ' + fmt(x.an) + ' por ' + fmt(x.al) : x.an ? ' de ' + fmt(x.an) + ' de ancho' : ' (sin medidas)'); }); return l.length > 1 ? l.slice(0, -1).join('; ') + ' y ' + l[l.length - 1] : l.join(''); };
   const AMB_TXT = { interior: 'estancia', fachada: 'fachada', cubierta: 'cubierta', piscina: 'piscina', fontaneria: 'fontanería', electricidad: 'electricidad' };
 
   class Conversa {
@@ -6575,6 +6577,9 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
 
     /* ---- preguntas sobre lo anotado (sin IA) ---- */
     esConsulta(n) {
+      // «vamos a repasar las medidas, dime las de las puertas», «recuérdame los trabajos»: pregunta sobre lo anotado (se contesta con los datos, no de memoria)
+      n = n.replace(/^(vale |bueno |pues |a ver )?(vamos a |quiero )?(repasar|revisar)( lo que (tenemos|llevamos)| las medidas| los trabajos)?( hasta ahora)?\s*/, (m) => (m.trim() ? 'repasa ' : ''));
+      if (/^(repasa )?(dime|lee|leeme|recuerdame|repiteme|cuales son) (las |los )?(medidas|trabajos|huecos|puertas|ventanas|lo (que|anotado))\b/.test(n) && !/\d/.test(n)) return true;
       if (/\b(hay que|vamos a|pon|poner|quita|cambia|anota|apunta|son|es de|mide \d)\b/.test(n) && !/^(como|cuanto|cuantos|que|cuales|dime|lee|repasa|resumen)/.test(n)) return false;
       return /^(y )?(como (quedan|queda|van|va)|cuanto (mide|miden|tiene|tienen|sale|salen|da|dan)|cuantos metros|que medidas|cuales son las medidas|que (llevo|llevamos|tenemos|hay) (anotad|medid|apuntad)|que llevamos|dime (las )?medidas|lee (las )?medidas|repasa|resumen|que trabajos)/.test(n);
     }
@@ -6602,8 +6607,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
         const ded = (z.huecos || []).reduce((a, x) => a + (x.uds || 1) * (x.an || 0) * (x.al || 0), 0);
         p.push('paredes ' + f(round2(z.perimetro * z.altura - ded)) + ' metros cuadrados' + (ded ? ' descontando huecos' : ''));
       }
-      const np = (z.huecos || []).filter((x) => x.tipo === 'puerta').reduce((a, x) => a + (x.uds || 1), 0), nv = (z.huecos || []).filter((x) => x.tipo === 'ventana').reduce((a, x) => a + (x.uds || 1), 0);
-      if (np || nv) p.push([np && np + ' ' + plural(np, 'puerta'), nv && nv + ' ' + plural(nv, 'ventana')].filter(Boolean).join(' y '));
+      if ((z.huecos || []).length) p.push(huecosTexto(z.huecos));
       if (z.ambito === 'fachada' && z.ancho) p.push(f(z.ancho) + ' por ' + f(z.alto));
       if (z.prof) p.push('profundidad ' + f(z.prof));
       const d = p.length ? p.join(', ') : (this.datosZona(z) || 'sin medidas todavía');
@@ -6803,11 +6807,18 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
         if (zr.huecos_modo !== 'reemplazar' && hs.length && (z.huecos || []).length && hs.every((x) => (z.huecos || []).some((y) => igual(x, y))) && !/\b(otra|otro|otras|otros|ademas|tambien|mas)\b/.test(this.textoN || '')) zr.huecos_modo = 'reemplazar';
         if (!hs.length && (this.paredSola || this.descTrabajo || dl !== null)) zr.huecos_modo = ''; // «esa pared no tiene puertas ni ventanas» no quita los huecos de la estancia
         if (hs.length || (zr.huecos_modo === 'reemplazar' && niega)) {
-          z.huecos = zr.huecos_modo === 'reemplazar' ? hs : (z.huecos || []).concat(hs);
+          // Corregir un tipo de hueco («la ventana es de 1,20 por 1,20») no borra los de otro tipo; «la ventana…» sin «otra» corrige la que hay
+          const tn = this.textoN || '', tipoDe = (h) => (h.bal ? 'balconera' : h.tipo);
+          const tiposDichos = new Set(hs.map(tipoDe)), otra = /\b(otra|otro|otras|otros|ademas|tambien|una mas|nueva)\b/.test(tn);
+          const defin = /\b(la|las|el|los|esa|esas|esta|estas)\s+(ventana|puerta|balconera)s?\b/.test(tn) && !otra;
+          const todos = /\b(todas|todos|en total|solo hay|solo tiene|unicamente)\b/.test(tn) || (hs.length && ['puerta', 'ventana', 'balconera'].every((t) => !(z.huecos || []).some((h) => tipoDe(h) === t) || tiposDichos.has(t)));
+          if (zr.huecos_modo === 'reemplazar' && hs.length && !todos) z.huecos = (z.huecos || []).filter((h) => !tiposDichos.has(tipoDe(h))).concat(hs);
+          else if (zr.huecos_modo !== 'reemplazar' && defin && hs.length && (z.huecos || []).some((h) => tiposDichos.has(tipoDe(h)))) z.huecos = (z.huecos || []).filter((h) => !tiposDichos.has(tipoDe(h))).concat(hs);
+          else z.huecos = zr.huecos_modo === 'reemplazar' ? hs : (z.huecos || []).concat(hs);
           z.huecosOk = true;
           const np = hs.filter((x) => x.tipo === 'puerta' && !x.bal).reduce((a, x) => a + x.uds, 0), nv = hs.filter((x) => x.tipo === 'ventana').reduce((a, x) => a + x.uds, 0), nb = hs.filter((x) => x.bal).reduce((a, x) => a + x.uds, 0);
           const t = [np && np + ' ' + plural(np, 'puerta'), nv && nv + ' ' + plural(nv, 'ventana'), nb && nb + ' ' + plural(nb, 'balconera')].filter(Boolean).join(' y ');
-          if (t) c.push(t + (hs.some((x) => !x.an || !x.al) ? ' (me falta alguna medida)' : ''));
+          if (t) c.push(hs.some((x) => x.an) ? huecosTexto(hs) : t + ' (me falta alguna medida)');
           else if (zr.huecos_modo === 'reemplazar') c.push('sin huecos');
         }
         if (!this.obra.estancias) this.obra.estancias = [];
