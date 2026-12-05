@@ -30,29 +30,48 @@
     const xs = trazo.map((p) => p.x), ys = trazo.map((p) => p.y);
     const diag = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
     if (diag < 20) return null;
-    // Trazo cerrado: se parte por el punto más lejano del inicio y se simplifica cada mitad
-    let far = 0, fd = 0; trazo.forEach((p, i) => { const d = Math.hypot(p.x - trazo[0].x, p.y - trazo[0].y); if (d > fd) { fd = d; far = i; } });
-    const ida = simplificar(trazo.slice(0, far + 1), diag * 0.06), vuelta = simplificar(trazo.slice(far).concat([trazo[0]]), diag * 0.06);
-    let pts = ida.slice(0, -1).concat(vuelta);
-    if (pts.length > 2 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < diag * 0.25) pts = pts.slice(0, -1);
-    // Segmentos con su dirección dominante; los consecutivos con la misma dirección se juntan
-    let seg = [];
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[i], b = pts[(i + 1) % pts.length], dx = b.x - a.x, dy = b.y - a.y;
-      if (Math.hypot(dx, dy) < diag * 0.05) continue;
-      const dir = Math.abs(dx) >= Math.abs(dy) ? 'H' : 'V';
-      const prev = seg[seg.length - 1];
-      if (prev && prev.dir === dir) { prev.pts.push(b); continue; }
-      seg.push({ dir, pts: [a, b] });
+    // 1) Trazo remuestreado a paso fijo y cerrado
+    const paso = Math.max(1.5, diag / 160), pts = [trazo[0]];
+    const cerrado = trazo.concat([trazo[0]]);
+    for (let i = 1; i < cerrado.length; i++) {
+      let a = pts[pts.length - 1]; const b = cerrado[i];
+      let d = Math.hypot(b.x - a.x, b.y - a.y);
+      while (d >= paso) { const t = paso / d; a = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }; pts.push(a); d = Math.hypot(b.x - a.x, b.y - a.y); }
     }
-    if (seg.length > 1 && seg[0].dir === seg[seg.length - 1].dir) { const u = seg.pop(); seg[0].pts = u.pts.concat(seg[0].pts); }
-    if (seg.length < 4 || seg.length % 2) return null;
-    // Cada horizontal a su y media, cada vertical a su x media; los vértices, en los cruces
-    seg.forEach((s) => { s.c = s.dir === 'H' ? s.pts.reduce((a, p) => a + p.y, 0) / s.pts.length : s.pts.reduce((a, p) => a + p.x, 0) / s.pts.length; });
+    const N = pts.length; if (N < 12) return null;
+    // 2) Dirección de cada tramo corto (derecha, abajo, izquierda, arriba), mirando una cuerda de ~3 % de la diagonal
+    const w = Math.max(2, Math.round(diag * 0.03 / paso));
+    const dirs = pts.map((p, i) => { const q = pts[(i + w) % N], dx = q.x - p.x, dy = q.y - p.y; return Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'R' : 'L') : (dy >= 0 ? 'D' : 'U'); });
+    // 3) Tramos de dirección constante; los muy cortos (temblor o esquina redondeada) se absorben
+    let runs = [];
+    dirs.forEach((d, i) => { const r = runs[runs.length - 1]; if (r && r.d === d) r.idx.push(i); else runs.push({ d, idx: [i] }); });
+    if (runs.length > 1 && runs[0].d === runs[runs.length - 1].d) { const u = runs.pop(); runs[0].idx = u.idx.concat(runs[0].idx); }
+    const largo = (r) => r.idx.length * paso, minimo = Math.max(8, diag * 0.035);
+    const juntar = () => { const o = []; runs.forEach((r) => { const p = o[o.length - 1]; if (p && p.d === r.d) p.idx = p.idx.concat(r.idx); else o.push(r); }); if (o.length > 1 && o[0].d === o[o.length - 1].d) { const u = o.pop(); o[0].idx = u.idx.concat(o[0].idx); } runs = o; };
+    for (let guard = 0; guard < 200 && runs.length > 2; guard++) {
+      let k = -1, m = Infinity;
+      runs.forEach((r, i) => { if (largo(r) < minimo && largo(r) < m) { m = largo(r); k = i; } });
+      if (k < 0) break;
+      // el tramo corto se reparte con el vecino más largo
+      const a = runs[(k - 1 + runs.length) % runs.length], b = runs[(k + 1) % runs.length];
+      (largo(a) >= largo(b) ? a : b).idx.push(...runs[k].idx); runs.splice(k, 1); juntar();
+    }
+    // 4) Idas y vueltas (derecha y luego izquierda): se queda el tramo más largo
+    const eje = (d) => (d === 'R' || d === 'L' ? 'H' : 'V');
+    for (let guard = 0; guard < 50; guard++) {
+      const k = runs.findIndex((r, i) => eje(r.d) === eje(runs[(i + 1) % runs.length].d));
+      if (k < 0 || runs.length <= 4) break;
+      const b = (k + 1) % runs.length; if (largo(runs[k]) >= largo(runs[b])) runs.splice(b, 1); else runs.splice(k, 1); juntar();
+    }
+    if (runs.length < 4 || runs.length % 2 || runs.some((r, i) => eje(r.d) === eje(runs[(i + 1) % runs.length].d))) return null;
+    // 5) Cada horizontal a su y media, cada vertical a su x media (sin los extremos, que se curvan en las esquinas)
+    const seg = runs.map((r) => {
+      const n = r.idx.length, c = r.idx.slice(Math.floor(n * 0.2), Math.max(Math.floor(n * 0.2) + 1, Math.ceil(n * 0.8))).map((i) => pts[i]);
+      return { dir: eje(r.d), c: eje(r.d) === 'H' ? c.reduce((s, p) => s + p.y, 0) / c.length : c.reduce((s, p) => s + p.x, 0) / c.length };
+    });
     let v = seg.map((s, i) => { const t = seg[(i + 1) % seg.length]; return s.dir === 'H' ? { x: t.c, y: s.c } : { x: s.c, y: t.c }; });
     // Sentido horario en pantalla (área con y hacia abajo positiva)
-    let dirs = seg.map((s) => s.dir);
-    if (area2(v) < 0) { v = v.slice().reverse(); dirs = dirs.slice(); }
+    if (area2(v) < 0) v = v.slice().reverse();
     // Paredes = lados entre vértices consecutivos; la 1.ª, la de arriba a la izquierda
     const lados = v.map((p, i) => ({ a: p, b: v[(i + 1) % v.length] }));
     let ini = 0, mejor = Infinity;
@@ -125,15 +144,25 @@
     const cx = (minx + maxx) / 2, cy = (miny + maxy) / 2;
     let h = '<svg class="croquis-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Croquis con ' + v.length + ' paredes numeradas">';
     h += '<polygon points="' + v.map((p) => { const q = P(p); return q.x.toFixed(1) + ',' + q.y.toFixed(1); }).join(' ') + '" class="cq-suelo"/>';
+    const etq = [];
     forma.paredes.forEach((pa, i) => {
       const a = P(v[i]), b = P(v[(i + 1) % v.length]), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-      // etiqueta hacia fuera de la estancia
-      const ox = pa.dir === 'V' ? (v[i].x < cx ? -1 : 1) : 0, oy = pa.dir === 'H' ? (v[i].y < cy ? -1 : 1) : 0;
+      // etiqueta hacia fuera de la estancia: la normal exterior del lado (polígono en sentido horario)
+      const L = Math.hypot(b.x - a.x, b.y - a.y) || 1, ox = (b.y - a.y) / L * -1, oy = (b.x - a.x) / L;
       const act = siguiente === i + 1, dicho = largos && largos[i] > 0;
       h += '<line x1="' + a.x.toFixed(1) + '" y1="' + a.y.toFixed(1) + '" x2="' + b.x.toFixed(1) + '" y2="' + b.y.toFixed(1) + '" class="cq-pared' + (act ? ' act' : dicho ? ' ok' : '') + '"/>';
-      const tx = mx + ox * 18, ty = my + oy * 16 + 4;
-      h += '<text x="' + tx.toFixed(1) + '" y="' + ty.toFixed(1) + '" class="cq-n' + (act ? ' act' : '') + '" text-anchor="middle">' + (dicho ? (i + 1) + ': ' + String(Math.round(largos[i] * 100) / 100).replace('.', ',') : 'P' + (i + 1)) + '</text>';
+      const txt = dicho ? (i + 1) + ': ' + String(Math.round(largos[i] * 100) / 100).replace('.', ',') : 'P' + (i + 1);
+      etq.push({ x: mx - ox * 16, y: my - oy * 14, ox: -ox, oy: -oy, w: txt.length * 7.5 + 4, txt, act });
     });
+    // Sin etiquetas montadas (paredes cortas, como las de un pilar): se apartan hacia fuera o a lo largo
+    for (let it = 0; it < 12; it++) {
+      let mov = false;
+      etq.forEach((e, i) => etq.slice(0, i).forEach((f) => {
+        if (Math.abs(e.x - f.x) < (e.w + f.w) / 2 && Math.abs(e.y - f.y) < 15) { e.x += e.ox * 12 + (e.oy ? (e.x >= f.x ? 8 : -8) : 0); e.y += e.oy * 12 + (e.ox ? (e.y >= f.y ? 7 : -7) : 0); mov = true; }
+      }));
+      if (!mov) break;
+    }
+    etq.forEach((e) => { const x = Math.max(e.w / 2 + 2, Math.min(W - e.w / 2 - 2, e.x)), y = Math.max(12, Math.min(H - 4, e.y + 4)); h += '<text x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" class="cq-n' + (e.act ? ' act' : '') + '" text-anchor="middle">' + e.txt + '</text>'; });
     // Puertas y ventanas: hueco sobre la pared y, con medidas, tres cotas (esquina · hueco · resto)
     (huecos || []).forEach((hu) => {
       const i = hu.pared - 1; if (i < 0 || i >= v.length) return;
