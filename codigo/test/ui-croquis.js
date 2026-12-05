@@ -49,6 +49,22 @@ const { chromium } = require('playwright');
   // pulsar el número de la pared 2 y corregirla
   await pg.click('[data-pared="2"]'); await pg.waitForTimeout(300); console.log('Pulsar «2»:', await ultima());
   await say('2,10'); console.log('App:', await ultima());
+  // Escribir a mano: pulsar «4» y teclear; pulsar la puerta y teclear sus medidas
+  await pg.click('[data-pared="4"]'); await pg.waitForTimeout(300);
+  console.log('Casilla de la pared 4:', await pg.isVisible('#cqv'), '· con foco:', await pg.evaluate(() => document.activeElement && document.activeElement.id));
+  await pg.fill('#cqv', '210'); await pg.press('#cqv', 'Enter'); await pg.waitForTimeout(400);
+  console.log('Tras escribir 210:', await pg.$$eval('.croquis-svg .cq-n', (x) => x.map((t) => t.textContent).join(' | ')), '·', await ultima());
+  const pu2 = await pg.$eval('[data-hueco] .cq-hueco', (l) => { const b = l.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; });
+  await pg.mouse.click(pu2[0], pu2[1]); await pg.waitForTimeout(300);
+  await pg.fill('#cqan', '0,90'); await pg.fill('#cqal', '2,10'); await pg.fill('#cqdi', '0,5'); await pg.screenshot({ path: (process.argv[2] || 'test') + '/croquis_mano.png' }); await pg.click('#cqform button[type=submit]'); await pg.waitForTimeout(400);
+  console.log('Puerta escrita a mano:', await pg.$$eval('.croquis-svg .cq-cota', (x) => x.map((t) => t.textContent).join(' | ')), '·', await ultima());
+  // marcar una ventana: sale la casilla para escribir sus medidas
+  await pg.click('[data-a="cqmodo"][data-v="ventana"]'); await pg.waitForTimeout(200);
+  const p3 = await pg.$$eval('.croquis-svg .cq-pared', (ls) => ls.map((l) => { const b = l.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }));
+  await pg.mouse.click(p3[5][0], p3[5][1]); await pg.waitForTimeout(300);
+  console.log('Al marcar ventana, casilla:', await pg.isVisible('#cqan'), '·', await ultima());
+  await pg.fill('#cqan', '120'); await pg.fill('#cqal', '110'); await pg.press('#cqal', 'Enter'); await pg.waitForTimeout(400);
+  console.log('Ventana:', await ultima());
   await say('siguiente estancia'); console.log('App:', await ultima()); await say('baño'); console.log('Lienzo nuevo para el baño:', !!(await pg.$('#cqpad')));
   console.log('Llamadas a la IA:', await pg.evaluate(() => window.__ia || 0)); console.log('ERRORES', errs); await b.close();
 })();

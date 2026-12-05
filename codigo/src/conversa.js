@@ -25,6 +25,9 @@
   /** Números dichos con palabras («ochenta», «cuatro veinte», «dos y medio», «cero treinta»): se quitan para ver si queda algo que no sea una medida. */
   const NUM_PAL = /\b(cero|uno|una|un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieci\w+|veinte|veinti\w+|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien|ciento|doscientos|trescientos|cuatrocientos|quinientos|seiscientos|coma|con|y|medio|metros?|m|cm|centimetros?)\b/g;
   const restoNoNumerico = (t, extra) => (extra ? t.replace(extra, ' ') : t).replace(NUM_PAL, ' ').replace(/[\d.,\s-]/g, '');
+  /** Pasos en los que se pide una medida (no trabajos) y verbos que indican que se está hablando de trabajos. */
+  const MEDIDA_PASO = /^(planta|altura|huecos|huecosMed|huecoPos|prof|fachada|faldones|ventanas)$/;
+  const VERBO_TRABAJO = /\b(quit|pon|poner|pint|alicat|cambi|hac|coloc|levant|demol|instal|sol(ar|ado)|revest|enluc|guarnec|tabiq|picar|pica|arranc|sustitu|renov|reform|impermeab|aisl|enfosc|lijar|barniz|trasdos|falso techo|escayol|embaldos|tarima|parquet|laminado|gres|azulej)\w*/;
   const AMB_TXT = { interior: 'estancia', fachada: 'fachada', cubierta: 'cubierta', piscina: 'piscina', fontaneria: 'fontanería', electricidad: 'electricidad' };
 
   class Conversa {
@@ -84,6 +87,12 @@
       if (this.esConsulta(n)) return this.responderConsulta(text, n);
       // Exportar, compartir, correo: los atiende el motor
       if (/\b(exporta|exportar|pdf|excel|bc3|comparte|compartir|correo|envia|enviame)\b/.test(n) && !/\b(hay|tiene|pared|suelo|techo)\b/.test(n)) return false;
+      // Respuesta corta a una pregunta de medida que no se ha podido leer: no se manda a la IA (inventaría); se pide otra vez
+      const Pq = this.guiado && this.g.cPaso;
+      if (Pq && MEDIDA_PASO.test(Pq.campo) && n.split(' ').length <= 6 && !VERBO_TRABAJO.test(n) && (/^(altura|huecosMed|huecoPos|prof)$/.test(Pq.campo) || !(G.numeros(text) || []).length) && !/\b(mal|corrig|cambia|no es|borra)\b/.test(n)) {
+        this.g.cFails = (this.g.cFails || 0) + 1;
+        return this.ask('No te he entendido «' + text + '». Dime solo el número' + (Pq.campo === 'planta' ? ', o pulsa la pared y escríbelo.' : Pq.campo === 'huecosMed' || Pq.campo === 'huecoPos' ? ', o pulsa la puerta o ventana y escríbelo.' : ', por ejemplo «2,60».'), this.chipsPaso({ campo: Pq.campo, z: this.toma.zonas.find((x) => x.id === Pq.zid) }).concat([{ label: 'Saltar', value: 'saltar' }]));
+      }
       if (!this.aiOk()) {
         return this.ask('Para la conversación libre necesito la IA: entra en tu cuenta y comprueba la conexión. Mientras tanto puedo preguntarte yo paso a paso.', [{ label: 'Medición guiada', value: 'modo guiado' }]);
       }
@@ -305,6 +314,12 @@
       for (let i = 0; i < n; i++) if (!(L[i] > 0)) return i + 1;
       return n + 1;
     }
+    /** Palabras con significado en la frase (sin números, medidas, muletillas ni nombres de estancia). */
+    palabrasConSentido(text) {
+      const zn = new Set(this.toma.zonas.flatMap((z) => norm(z.nombre).split(' ')));
+      const VAC = /^(pues|vale|bueno|entonces|vamos|tiene|tienen|mide|miden|metros?|altura|alto|ancho|largo|pared|paredes|esta|este|estos|estas|eso|esto|aqui|ahi|alli|creo|unos|unas|mas|menos|aproximadamente|espera|digo|perdon|mejor|tambien|todo|toda|hasta|ahora|donde|cuanto|cuantos)$/;
+      return norm(text || '').replace(NUM_PAL, ' ').split(/\W+/).filter((w) => w.length >= 4 && !VAC.test(w) && !zn.has(w) && !/\d/.test(w)).length;
+    }
     /** Puerta o ventana del croquis que falta por medir (la recién marcada o pulsada, primero). */
     huecoCq(z) {
       const hs = (z.huecos || []).filter((h) => h.cq && !h.omitir), falta = (h) => !h.an || !h.al || h.dist == null;
@@ -355,6 +370,24 @@
       }
       this.g.cFoco = z.id; this.g.cPaso = null; this.save();
       return this.siguiente(ya >= 0 ? 'Quitada.' : '');
+    }
+    /** Medida escrita a mano en la casilla de una pared. */
+    paredManual(zid, k, v) {
+      const z = this.toma.zonas.find((x) => x.id === zid); if (!z || !z.croquis || !(v > 0)) return;
+      this.io.user && this.io.user('Pared ' + k + ': ' + fmt(v));
+      return this.medirParedes(z, [[k - 1, v]]);
+    }
+    /** Medidas escritas a mano de una puerta o ventana del croquis (la distancia a la esquina es opcional). */
+    huecoManual(zid, id, d) {
+      const z = this.toma.zonas.find((x) => x.id === zid); if (!z) return;
+      const h = (z.huecos || []).find((x) => x.cq === id); if (!h || !(d.an > 0)) return;
+      this.snapshot();
+      h.an = d.an; h.al = d.al > 0 ? d.al : h.al || (h.tipo === 'puerta' ? 2.03 : null);
+      if (!h.al) return this.ask('Falta el alto de la ventana.', []);
+      h.dist = typeof d.dist === 'number' && d.dist >= 0 ? d.dist : (typeof h.dist === 'number' ? h.dist : -2); delete h.omitir; delete z.cqHueco;
+      this.io.user && this.io.user(cap(h.tipo) + ': ' + fmt(h.an) + ' × ' + fmt(h.al) + (h.dist >= 0 ? ', a ' + fmt(h.dist) + ' de la esquina' : ''));
+      this.regenerar(); this.g.cPaso = null;
+      return this.siguiente(cap(h.tipo) + ' de ' + fmt(h.an) + ' por ' + fmt(h.al) + (h.dist >= 0 ? ', a ' + fmt(h.dist) + ' de la esquina' : '') + '.', { avanza: true });
     }
     /** Pulsar una puerta o ventana ya marcada: se vuelven a pedir sus medidas. */
     elegirHueco(zid, id) {
@@ -430,7 +463,7 @@
     }
     /** «pared 1 cuatro veinte, pared 2 tres», o solo los números en orden. Devuelve [[índice, metros]…] o null. */
     paredesDichas(text, z) {
-      const t = norm(text).replace(/\bparedes\b/g, 'pared');
+      const t = norm(text).replace(/\bparedes\b/g, 'pared').replace(/\s+metros?\s+(?=(con|y)\s)/g, ' '); // «cuatro metros con veinte» = 4,20
       const nv = (x) => (x >= 20 ? round2(x / 100) : x);
       if (restoNoNumerico(t, /\b(pared|la|el|de|mide|son|es|luego|despues|otra|numero|la siguiente|siguiente)\b/g).length > 2) return null;
       const out = [], trozos = t.split(/\bpared\b/);
@@ -502,7 +535,9 @@
         return this.ask('Perfecto, una vivienda. ¿Por qué estancia empezamos?', this.chipsPaso({ campo: 'inicio' }));
       }
       if (!P || (!corta && !(P.campo === 'med' && medidasDichas(text)))) return false;
-      const nums = (G.numeros ? G.numeros(text) : []);
+      let nums = (G.numeros ? G.numeros(text) : []);
+      const md1 = (P.campo === 'altura' || P.campo === 'prof') ? medidasDichas(text.replace(/\b(mas o menos|más o menos|aproximadamente|unos|unas|o asi|o así)\b/gi, ' ')) : null;
+      if (md1 && md1.length === 1) nums = md1;
       if (z && (P.campo === 'altura' || P.campo === 'prof') && nums.length === 1 && !/[a-z]{4,}/.test(n.replace(/\b(metros?|de|alto|altura|son|es|tiene|pues|unos|unas|y|medio|con|centimetros|profundidad)\b/g, '').replace(/\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien)\b/g, ''))) {
         this.snapshot();
         let v = nums[0]; if (v >= 5) v = round2(v / 100);
@@ -1315,6 +1350,13 @@
     aplicar(out, text) {
       out = out || {};
       const g = this.g;
+      // Mientras se pide una medida, la IA no puede añadir trabajos que no se hayan dicho
+      const Pm = g.cPaso;
+      const nTr = (out.trabajos || []).length;
+      if (Pm && MEDIDA_PASO.test(Pm.campo) && nTr && !VERBO_TRABAJO.test(norm(text || '')) && this.palabrasConSentido(text) < 2) out.trabajos = [];
+      // Una frase que solo son números nunca añade trabajos
+      if ((out.trabajos || []).length && text && !this.textoLargo && restoNoNumerico(norm(text), /\b(por|de|mas o menos|aproximadamente|unos|unas|la|el|es|son|mide|altura|alto|ancho|largo|pared)\b/g).length <= 2) out.trabajos = [];
+      if (nTr && !out.trabajos.length) out.mensaje = ''; // lo que la IA diga de esos trabajos ya no es verdad
       if (out.accion === 'deshacer') {
         if (/\b(deshac|deshaz|atras|anula|borra|quita|elimina|equivocad|no era|no es)/.test(norm(text || ''))) return this.deshacer();
         out.accion = ''; // ruido o frase sin sentido: no se deshace nada
@@ -1463,7 +1505,7 @@
    *  null si la frase dice algo más que medidas (entonces la interpreta la IA). */
   function medidasDichas(text) {
     const W = { uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10 };
-    let t = norm(text).replace(/\b(\d+) (\d+)(?=\b)/g, (m, a, b) => (b.length === 2 && +a < 20 ? a + ',' + b : m));
+    let t = norm(text).replace(/\s+metros?\s+(?=(con|y)\s)/g, ' ').replace(/\b(\d+) (\d+)(?=\b)/g, (m, a, b) => (b.length === 2 && +a < 20 ? a + ',' + b : m));
     t = t.replace(/\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)(?:\s*,)?\s+(\d{2})\b/g, (m, a, b) => W[a] + ',' + b); // «dos 33», «cuatro, 95»
     t = t.replace(/\b(\d{1,2})\s*,\s+(\d{2})\b/g, '$1,$2'); // «4, 95»
     t = t.replace(/(?<!\b(?:treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa) y )\b(uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\b/g, (w) => String(W[w])); // «ochenta y cinco» se queda en palabras (85)

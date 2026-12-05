@@ -403,7 +403,7 @@
   };
   const dialog = new E.Dialog({
     say: (text, chips, opts) => say(text, chips, opts),
-    user: (text) => { S.log.push({ who: 'user', text }); logObra('user', text); S.partial = ''; renderTalk(); },
+    user: (text) => { S.cqEdit = null; S.log.push({ who: 'user', text }); logObra('user', text); S.partial = ''; renderTalk(); },
     save: () => saveObra(),
     render: () => render(),
     getCatalog: () => catFor(S.obra),
@@ -594,7 +594,8 @@
     const v = $('#view');
     const t = $('#title');
     if (S.view === 'obras') { t.innerHTML = '<span class="brandtitle">Mediciona</span><small>Mediciones de obra con IA</small>'; v.innerHTML = viewObras(); }
-    else if (S.view === 'obra') { t.innerHTML = esc(S.obra.titulo) + '<small>' + esc([S.obra.cliente, S.obra.ubicacion].filter(Boolean).join(' · ') || 'Obra') + '</small>'; v.innerHTML = viewObra(); const cq = v.querySelector('.croquis'); if (cq) v.scrollTop = Math.max(0, cq.offsetTop - v.offsetTop - 6); }
+    else if (S.view === 'obra') { t.innerHTML = esc(S.obra.titulo) + '<small>' + esc([S.obra.cliente, S.obra.ubicacion].filter(Boolean).join(' · ') || 'Obra') + '</small>'; v.innerHTML = viewObra(); const cq = v.querySelector('.croquis'); if (cq) v.scrollTop = Math.max(0, cq.offsetTop - v.offsetTop - 6); const cf = v.querySelector('#cqform'); if (cf) { const vr = v.getBoundingClientRect(), fr = cf.getBoundingClientRect(), dock = document.querySelector('.dock, #dock, .talk'); const tope = dock ? Math.min(vr.bottom, dock.getBoundingClientRect().top) : vr.bottom; if (fr.bottom > tope - 8) v.scrollTop += fr.bottom - tope + 12; }
+      const ci = v.querySelector('#cqform input'); if (ci && document.activeElement !== ci) { try { ci.focus({ preventScroll: true }); ci.select(); } catch (e) { /* sin foco */ } } }
     else if (S.view === 'trabajos') { t.innerHTML = 'Trabajos a realizar<small>' + esc(S.obra.titulo) + '</small>'; v.innerHTML = viewTrabajos(); }
     else if (S.view === 'resumen') { t.innerHTML = 'Resumen<small>' + esc(S.obra.titulo) + '</small>'; v.innerHTML = viewResumen(); }
     else if (S.view === 'catalogos') { t.innerHTML = 'Bases de datos BC3<small>Sin precios: código, unidad, resumen y texto</small>'; v.innerHTML = viewCatalogos(); }
@@ -672,8 +673,14 @@
     const sig = paso === 'planta' ? (z.cqSel || dialog.conversa.paredSiguiente(z)) : 0;
     const hs = (z.croquis.huecos || []).map((c) => Object.assign({}, c, (z.huecos || []).find((x) => x.cq === c.id) || {}));
     const modo = S.cqModo || '';
+    // Casilla para escribir a mano la medida de la pared o del hueco pulsado (también se puede dictar)
+    const ed = S.cqEdit && S.cqEdit.z === z.id ? S.cqEdit : null;
+    const num = (v) => (v > 0 ? String(v).replace('.', ',') : '');
+    let form = '';
+    if (ed && ed.tipo === 'pared') form = '<form class="cq-form" id="cqform" data-tipo="pared" data-n="' + ed.n + '"><label>Pared ' + ed.n + ' <input id="cqv" inputmode="decimal" autocomplete="off" placeholder="metros" value="' + num((z.croquisL || [])[ed.n - 1]) + '" autofocus></label><button class="btn primary" type="submit">Guardar</button><button class="btn ghost" type="button" data-a="cqcancel">Cancelar</button></form>';
+    if (ed && ed.tipo === 'hueco') { const hh = ed.prev || {}; form = '<form class="cq-form" id="cqform" data-tipo="hueco" data-id="' + esc(ed.id) + '"><b>' + esc(ed.label) + '</b><label>Ancho <input id="cqan" inputmode="decimal" autocomplete="off" value="' + num(hh.an) + '" autofocus></label><label>Alto <input id="cqal" inputmode="decimal" autocomplete="off" value="' + num(hh.al) + '"></label><label>A la esquina <input id="cqdi" inputmode="decimal" autocomplete="off" placeholder="opcional" value="' + num(hh.dist) + '"></label><button class="btn primary" type="submit">Guardar</button><button class="btn ghost" type="button" data-a="cqcancel">Cancelar</button></form>'; }
     h += '<span>' + (modo ? 'Pulsa en la pared donde va la ' + modo : 'Pulsa un número para dictar esa pared; pulsa una puerta o ventana para sus medidas') + '</span></div>' +
-      '<div class="cq-dib' + (modo ? ' modo' : '') + '" id="cqdib">' + Q.svg(z.croquis, z.croquisL, sig, hs) + '</div>' +
+      '<div class="cq-dib' + (modo ? ' modo' : '') + '" id="cqdib">' + Q.svg(z.croquis, z.croquisL, ed && ed.tipo === 'pared' ? ed.n : sig, hs) + '</div>' + form +
       '<div class="row cq-bot"><button class="btn' + (modo === 'puerta' ? ' primary' : '') + '" data-a="cqmodo" data-v="puerta" aria-pressed="' + (modo === 'puerta') + '">+ Puerta</button><button class="btn' + (modo === 'ventana' ? ' primary' : '') + '" data-a="cqmodo" data-v="ventana" aria-pressed="' + (modo === 'ventana') + '">+ Ventana</button>' +
       '<button class="btn ghost" data-a="cqredo">Volver a dibujar</button><button class="btn ghost" data-a="cqsig">Siguiente estancia</button></div>';
     return h + '</section>';
@@ -2078,6 +2085,23 @@
     } catch (e) { /* sin conexión: se reintenta luego */ }
   }
   /* ---- Panel de administración ---- */
+  // Medida escrita a mano en el croquis («4,20», «4.20» o «420» = 4,20 m)
+  document.addEventListener('submit', (ev) => {
+    const f = ev.target.closest('#cqform'); if (!f) return;
+    ev.preventDefault();
+    const m = (id) => { const el = f.querySelector(id); const s = el ? String(el.value).trim().replace(',', '.') : ''; if (!s) return null; const v = parseFloat(s); return isNaN(v) ? NaN : v >= 20 ? Math.round(v) / 100 : v; };
+    const zid = f.closest('.croquis').dataset.z;
+    VoiceAdapter.stopSpeaking();
+    if (f.dataset.tipo === 'pared') {
+      const v = m('#cqv'); if (!(v > 0) || v > 60) return toast('Escribe la medida en metros, por ejemplo 4,20.');
+      S.cqEdit = null; dialog.conversa.paredManual(zid, +f.dataset.n, v);
+    } else {
+      const an = m('#cqan'), al = m('#cqal'), di = m('#cqdi');
+      if (!(an > 0) || an > 10) return toast('Escribe el ancho, por ejemplo 0,80.');
+      if (al !== null && !(al > 0 && al < 10)) return toast('El alto no es válido.');
+      S.cqEdit = null; dialog.conversa.huecoManual(zid, f.dataset.id, { an, al, dist: di === null || isNaN(di) ? null : di });
+    }
+  });
   document.addEventListener('submit', async (ev) => {
     const f = ev.target.closest('.pricef'); if (!f) return;
     ev.preventDefault();
@@ -2175,15 +2199,18 @@
       const activa = () => { VoiceAdapter.stopSpeaking(); if (!S.session) { VoiceAdapter.unlock(); keepAwake(); S.session = true; renderMic(); } };
       // Pulsar un número de pared o una puerta/ventana ya marcada
       const et = ev.target.closest('[data-pared]'), hu = ev.target.closest('[data-hueco]');
-      if (hu && hu.dataset.hueco && !S.cqModo) { activa(); dialog.conversa.elegirHueco(zid, hu.dataset.hueco); return; }
-      if (et && !S.cqModo) { activa(); dialog.conversa.elegirPared(zid, +et.dataset.pared); return; }
+      const editaHueco = (id) => { const h = (z.huecos || []).find((x) => x.cq === id); if (!h) return; S.cqEdit = { z: zid, tipo: 'hueco', id, label: (h.tipo === 'puerta' ? 'Puerta' : 'Ventana') + ' de la pared ' + h.pared, prev: { an: h.an, al: h.al, dist: h.dist } }; activa(); dialog.conversa.elegirHueco(zid, id); };
+      const editaPared = (n) => { S.cqEdit = { z: zid, tipo: 'pared', n }; activa(); dialog.conversa.elegirPared(zid, n); };
+      if (hu && hu.dataset.hueco && !S.cqModo) return editaHueco(hu.dataset.hueco);
+      if (et && !S.cqModo) return editaPared(+et.dataset.pared);
       const pt = sv.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; const vb = pt.matrixTransform(sv.getScreenCTM().inverse());
       const q = Croquis.desdeSVG(z.croquis, vb.x, vb.y), w = Croquis.paredEn(z.croquis, q);
       if (!w || w.d * q.k > 40) return;
       VoiceAdapter.stopSpeaking();
-      activa();
-      if (S.cqModo) { const t = S.cqModo; S.cqModo = ''; dialog.conversa.croquisHueco(zid, { pared: w.pared, t: w.t, tipo: t }); }
-      else dialog.conversa.elegirPared(zid, w.pared);
+      if (S.cqModo) {
+        const t = S.cqModo; S.cqModo = ''; activa(); dialog.conversa.croquisHueco(zid, { pared: w.pared, t: w.t, tipo: t });
+        const nuevo = (z.huecos || []).find((x) => x.cq === z.cqHueco); if (nuevo) { S.cqEdit = { z: zid, tipo: 'hueco', id: nuevo.cq, label: (t === 'puerta' ? 'Puerta' : 'Ventana') + ' de la pared ' + w.pared, prev: {} }; render(); }
+      } else editaPared(w.pared);
       return;
     }
     const el = ev.target.closest('[data-a]');
@@ -2194,6 +2221,7 @@
       case 'cqrect': { const z = el.closest('.croquis').dataset.z; VoiceAdapter.stopSpeaking(); dialog.conversa.ponerCroquis(z, Croquis.rectangulo()); break; }
       case 'cqredo': { const z = (S.obra.toma.zonas || []).find((x) => x.id === el.closest('.croquis').dataset.z); if (z) { S.cqModo = ''; dialog.conversa.quitarCroquis(z.id); } break; }
       case 'cqsig': VoiceAdapter.stopSpeaking(); S.cqModo = ''; dialog.handle('siguiente estancia'); break;
+      case 'cqcancel': S.cqEdit = null; render(); break;
       case 'cqmodo': S.cqModo = S.cqModo === el.dataset.v ? '' : el.dataset.v; render(); break;
       case 'closesheet': closeSheet(); break;
       case 'install': closeSheet(); doInstall(); break;

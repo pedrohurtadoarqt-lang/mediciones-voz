@@ -465,3 +465,7 @@ ol.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column;
 .croquis-svg .cq-et:hover .cq-et-bg, .croquis-svg .cq-et:active .cq-et-bg { fill: color-mix(in srgb, var(--accent) 18%, transparent); }
 .croquis-svg .cq-hueco-toque { stroke: transparent; stroke-width: 26; cursor: pointer; }
 .croquis-svg .cq-hueco.falta { stroke-dasharray: 4 3; }
+.cq-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 10px; border: 1px solid var(--accent); border-radius: 12px; }
+.cq-form b { flex-basis: 100%; }
+.cq-form label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted); }
+.cq-form input { width: 92px; font-size: 20px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
