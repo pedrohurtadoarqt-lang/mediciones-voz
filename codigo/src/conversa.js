@@ -430,7 +430,7 @@
         if (h && v && v.length === 1) { this.snapshot(); h.dist = v[0]; this.save(); this.io.croquis && this.io.croquis(z); return this.siguiente('A ' + fmt(v[0]) + ' de la esquina.', { avanza: true }); }
       }
       if (z && P.campo === 'huecosMed') {
-        const v = medidasDichas(text), h = (z.huecos || []).find((x) => (!x.an || !x.al) && (x.cq || this.necesitaHuecos(z))) || (z.huecos || []).find((x) => !x.an || !x.al);
+        const v = medidasDichas(text.replace(/(\d{1,2})-(\d{2})\b/g, '$1,$2').replace(/\b(la|el|las|los|ventanas?|puertas?|balconeras?|del? (salon|cocina|bano|dormitorio)\w*)\b/gi, ' ')), h = (z.huecos || []).find((x) => (!x.an || !x.al) && (x.cq || this.necesitaHuecos(z))) || (z.huecos || []).find((x) => !x.an || !x.al);
         if (h && v) {
           this.snapshot();
           if (v.length >= 2) { if (h.tipo === 'puerta') { h.an = Math.min(v[0], v[1]); h.al = Math.max(v[0], v[1]); } else { h.an = v[0]; h.al = v[1]; } } else if (h.tipo === 'puerta') h.an = v[0]; else return this.ask('Dime ancho por alto, por ejemplo «1,20 por 1,10».', [{ label: 'Saltar', value: 'saltar' }]);
@@ -741,7 +741,7 @@
         const dl = G.dichoDescontar ? G.dichoDescontar(this.textoOrig || '').valor : null; if (dl !== null) desc = dl;
         if (this.descTrabajo || this.paredSola) desc = null; // es de un trabajo o de una pared, no de toda la estancia
         if (desc !== null && desc !== (z.descontar === undefined ? null : z.descontar)) { z.descontar = desc; c.push(desc ? 'los huecos se descuentan' : 'sin descontar los huecos'); }
-        const hs = (zr.huecos || []).map((x) => ({ tipo: x.tipo === 'ventana' ? 'ventana' : 'puerta', bal: x.tipo === 'balconera', uds: Math.max(1, Math.round(x.uds || 1)), an: metros(x.ancho, 10), al: metros(x.alto, 10) || (x.tipo === 'puerta' ? 2.03 : null) }));
+        const hs = (zr.huecos || []).map((x) => ({ tipo: x.tipo === 'ventana' ? 'ventana' : 'puerta', bal: x.tipo === 'balconera', uds: Math.max(1, Math.round(x.uds || 1)), an: (metros(x.ancho, 10) || 0) >= 0.3 ? metros(x.ancho, 10) : null, al: metros(x.alto, 10) || (x.tipo === 'puerta' ? 2.03 : null) }));
         const niega = /\b(no hay|no tiene|ninguna|ninguno|sin (puertas|ventanas|huecos)|ni puertas|ni ventanas)\b/.test(this.textoN || '');
         // Si repite los mismos huecos que ya están anotados (sin decir «otra» o «además»), no se duplican
         const igual = (a, b) => a.tipo === b.tipo && !!a.bal === !!b.bal && near(a.an || 0, b.an || 0) && near(a.al || 0, b.al || 0);
@@ -1443,7 +1443,7 @@
     if (/ancho y el alto/.test(f.falta)) return '¿Qué ancho y qué alto tiene ' + a + '?';
     if (/profundidad/.test(f.falta)) return '¿Qué profundidad tiene ' + a + '?';
     if (/faldones/.test(f.falta)) return '¿Cuánto miden los faldones de ' + a + '? Ancho por largo de cada uno.';
-    if (/hueco/.test(f.falta)) return '¿Qué medidas tienen las puertas y ventanas de ' + a + '?';
+    if (/hueco/.test(f.falta)) return '¿Qué medidas tienen las puertas y ventanas ' + (a.startsWith('el ') ? 'del ' + a.slice(3) : 'de ' + a) + '?';
     return '¿' + cap(f.falta) + ' de ' + a + '?';
   }
   function lista(xs) { xs = [...new Set(xs)]; if (xs.length <= 1) return xs[0] || ''; if (xs.length > 4) return xs.slice(0, 3).join(', ') + ' y ' + (xs.length - 3) + ' trabajos más'; return xs.slice(0, -1).join(', ') + ' y ' + xs[xs.length - 1]; }

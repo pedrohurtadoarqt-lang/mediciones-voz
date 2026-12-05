@@ -73,6 +73,7 @@
   function tokenize(text) {
     let s = (text || '').toLowerCase()
       .replace(/(\d)\s*[x×*]\s*(\d)/g, '$1 por $2')
+      .replace(/\b(\d{1,2})-(\d{2})\b/g, '$1,$2') // «1-20» del dictado = 1,20
       .replace(/(\d)([a-záéíóúñ²³])/g, '$1 $2')
       .replace(/([a-záéíóúñ])(\d)/g, '$1 $2');
     const raw = s.match(/-?\d+(?:[.,']\d+)?|[a-záéíóúüñ²³]+/g) || [];

@@ -261,6 +261,7 @@
       const deducido = !tipo && !tipoPrev;
       if (!tipo) tipo = tipoPrev || (al >= 1.9 && an <= 1.2 ? 'puerta' : 'ventana'); // «una de 90»: mismo tipo que el anterior
       tipoPrev = tipo;
+      if (an != null && an < 0.3) an = null; // «una ventana de unos 20»: medida dudosa, se vuelve a preguntar
       out.push({ tipo, uds: uds || 1, an: an ?? null, al: al ?? null, bal: /balconera/.test(n), deducido, palabras: n.split(' ').filter((w) => w.length > 3 && !/^(puerta|ventana|metros?|tiene|cuarenta|treinta|veinte|sesenta|setenta|ochenta|noventa)/.test(w)).length });
     }
     return out;
